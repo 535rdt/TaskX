@@ -1,5 +1,8 @@
 # TaskX (ModernToDo) 📱
 
+[![Latest Release](https://img.shields.io/badge/Release-v1.4.0-blue.svg)](https://github.com/535rdt/TaskX/releases/tag/v1.4.0)
+[![Download APK](https://img.shields.io/badge/Download-TaskX--v1.4.apk-success.svg?logo=android)](https://github.com/535rdt/TaskX/releases/download/v1.4.0/TaskX-v1.4.apk)
+
 A modern, offline-first Android task management and project organizer built with **Jetpack Compose**, **Material 3**, **Room Database**, and **Supabase Realtime Sync**.
 
 ---
