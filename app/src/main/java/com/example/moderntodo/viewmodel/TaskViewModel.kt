@@ -18,6 +18,18 @@ enum class SortOrder {
     DATE_CREATED_DESC, DATE_CREATED_ASC, TITLE_ASC, DEADLINE_ASC, PRIORITY_ASC
 }
 
+enum class TaskDateFilter {
+    ALL, TODAY, TOMORROW, THIS_WEEK, OVERDUE, HAS_DATE, NO_DATE
+}
+
+enum class TaskTimeFilter {
+    ALL, HAS_TIME, MORNING, AFTERNOON, EVENING, HAS_ALARM
+}
+
+enum class TaskTypeFilter {
+    ALL, RECURRING, SINGLE, WITH_NOTES, WITH_SUBTASKS
+}
+
 class TaskViewModel(val repository: TaskRepository) : ViewModel() {
     private var lastSavedSignature: String? = null
     private var lastSavedTimestamp: Long = 0L
@@ -107,6 +119,36 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
             }
         }
     }
+    private fun isSameDay(time1: Long?, time2: Long?): Boolean {
+        if (time1 == null || time2 == null) return false
+        val c1 = Calendar.getInstance().apply { timeInMillis = time1 }
+        val c2 = Calendar.getInstance().apply { timeInMillis = time2 }
+        return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
+                c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
+    }
+
+    private fun getStartOfDay(time: Long): Long {
+        val c = Calendar.getInstance().apply {
+            timeInMillis = time
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return c.timeInMillis
+    }
+
+    private fun getEndOfDay(time: Long): Long {
+        val c = Calendar.getInstance().apply {
+            timeInMillis = time
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }
+        return c.timeInMillis
+    }
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery = _searchQuery.asStateFlow()
 
@@ -122,8 +164,35 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
     private val _filterPriority = MutableStateFlow<Int?>(null)
     val filterPriority = _filterPriority.asStateFlow()
 
+    private val _filterDate = MutableStateFlow(TaskDateFilter.ALL)
+    val filterDate = _filterDate.asStateFlow()
+
+    private val _filterTime = MutableStateFlow(TaskTimeFilter.ALL)
+    val filterTime = _filterTime.asStateFlow()
+
+    private val _filterType = MutableStateFlow(TaskTypeFilter.ALL)
+    val filterType = _filterType.asStateFlow()
+
     private val _showAllUpcoming = MutableStateFlow(true)
     val showAllUpcoming = _showAllUpcoming.asStateFlow()
+
+    val activeFilterCount: StateFlow<Int> = combine(
+        combine(_searchQuery, _filterPriority, _filterImportant) { q, p, i ->
+            var c = 0
+            if (q.isNotBlank()) c++
+            if (p != null) c++
+            if (i) c++
+            c
+        },
+        combine(_filterFavorite, _filterDate, _filterTime, _filterType) { f, d, t, ty ->
+            var c = 0
+            if (f) c++
+            if (d != TaskDateFilter.ALL) c++
+            if (t != TaskTimeFilter.ALL) c++
+            if (ty != TaskTypeFilter.ALL) c++
+            c
+        }
+    ) { c1, c2 -> c1 + c2 }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     private val _lastRepeatedClonedTaskId = MutableStateFlow<Int?>(null)
     val lastRepeatedClonedTaskId: StateFlow<Int?> = _lastRepeatedClonedTaskId
@@ -133,25 +202,38 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
     fun toggleFilterImportant() { _filterImportant.value = !_filterImportant.value }
     fun toggleFilterFavorite() { _filterFavorite.value = !_filterFavorite.value }
     fun setFilterPriority(priority: Int?) { _filterPriority.value = priority }
+    fun setDateFilter(filter: TaskDateFilter) { _filterDate.value = filter }
+    fun setTimeFilter(filter: TaskTimeFilter) { _filterTime.value = filter }
+    fun setTypeFilter(filter: TaskTypeFilter) { _filterType.value = filter }
     fun toggleShowAllUpcoming() { _showAllUpcoming.value = !_showAllUpcoming.value }
     fun setShowAllUpcoming(show: Boolean) { _showAllUpcoming.value = show }
+    fun clearAllFilters() {
+        _searchQuery.value = ""
+        _filterPriority.value = null
+        _filterImportant.value = false
+        _filterFavorite.value = false
+        _filterDate.value = TaskDateFilter.ALL
+        _filterTime.value = TaskTimeFilter.ALL
+        _filterType.value = TaskTypeFilter.ALL
+    }
 
     private data class FilterCriteria(
         val query: String,
         val sort: SortOrder,
         val imp: Boolean,
         val fav: Boolean,
-        val priority: Int?
+        val priority: Int?,
+        val dateFilter: TaskDateFilter,
+        val timeFilter: TaskTimeFilter,
+        val typeFilter: TaskTypeFilter
     )
 
     private val filterCriteria = combine(
-        _searchQuery,
-        _sortOrder,
-        _filterImportant,
-        _filterFavorite,
-        _filterPriority
-    ) { query, sort, imp, fav, priority ->
-        FilterCriteria(query, sort, imp, fav, priority)
+        combine(_searchQuery, _sortOrder, _filterImportant) { q, s, i -> Triple(q, s, i) },
+        combine(_filterFavorite, _filterPriority, _filterDate) { f, p, d -> Triple(f, p, d) },
+        combine(_filterTime, _filterType) { t, ty -> Pair(t, ty) }
+    ) { (q, s, i), (f, p, d), (t, ty) ->
+        FilterCriteria(q, s, i, f, p, d, t, ty)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -200,12 +282,83 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
         }
 
         if (criteria.query.isNotBlank()) {
-            filtered = filtered.filter { it.title.contains(criteria.query, ignoreCase = true) }
+            filtered = filtered.filter { 
+                it.title.contains(criteria.query, ignoreCase = true) ||
+                it.description.contains(criteria.query, ignoreCase = true) ||
+                it.tags.contains(criteria.query, ignoreCase = true)
+            }
         }
         if (criteria.imp) filtered = filtered.filter { it.isImportant }
         if (criteria.fav) filtered = filtered.filter { it.isFavorite }
         if (criteria.priority != null) {
             filtered = filtered.filter { com.example.moderntodo.util.PriorityLevel.fromTask(it).level == criteria.priority }
+        }
+
+        // Date Filter (Today, Tomorrow, This Week, Overdue, Has Date, No Date)
+        if (criteria.dateFilter != TaskDateFilter.ALL) {
+            val nowMs = System.currentTimeMillis()
+            val startOfToday = getStartOfDay(nowMs)
+            val tomorrowMs = nowMs + 24 * 60 * 60 * 1000L
+            val endOfThisWeek = startOfToday + 7 * 24 * 60 * 60 * 1000L
+
+            filtered = filtered.filter { task ->
+                val deadline = task.dueDate ?: task.dueTime
+                when (criteria.dateFilter) {
+                    TaskDateFilter.ALL -> true
+                    TaskDateFilter.TODAY -> deadline != null && isSameDay(deadline, nowMs)
+                    TaskDateFilter.TOMORROW -> deadline != null && isSameDay(deadline, tomorrowMs)
+                    TaskDateFilter.THIS_WEEK -> deadline != null && deadline in startOfToday..endOfThisWeek
+                    TaskDateFilter.OVERDUE -> deadline != null && deadline < startOfToday && !task.isCompleted
+                    TaskDateFilter.HAS_DATE -> task.dueDate != null || task.dueTime != null
+                    TaskDateFilter.NO_DATE -> task.dueDate == null && task.dueTime == null
+                }
+            }
+        }
+
+        // Time Filter (Has Time, Morning, Afternoon, Evening, Has Alarm)
+        if (criteria.timeFilter != TaskTimeFilter.ALL) {
+            filtered = filtered.filter { task ->
+                when (criteria.timeFilter) {
+                    TaskTimeFilter.ALL -> true
+                    TaskTimeFilter.HAS_TIME -> task.dueTime != null
+                    TaskTimeFilter.HAS_ALARM -> task.hasAlarm
+                    TaskTimeFilter.MORNING -> {
+                        if (task.dueTime == null) false
+                        else {
+                            val cal = Calendar.getInstance().apply { timeInMillis = task.dueTime }
+                            cal.get(Calendar.HOUR_OF_DAY) in 0..11
+                        }
+                    }
+                    TaskTimeFilter.AFTERNOON -> {
+                        if (task.dueTime == null) false
+                        else {
+                            val cal = Calendar.getInstance().apply { timeInMillis = task.dueTime }
+                            cal.get(Calendar.HOUR_OF_DAY) in 12..16
+                        }
+                    }
+                    TaskTimeFilter.EVENING -> {
+                        if (task.dueTime == null) false
+                        else {
+                            val cal = Calendar.getInstance().apply { timeInMillis = task.dueTime }
+                            cal.get(Calendar.HOUR_OF_DAY) in 17..23
+                        }
+                    }
+                }
+            }
+        }
+
+        // Type Filter (Recurring, Single, With Notes, With Subtasks)
+        if (criteria.typeFilter != TaskTypeFilter.ALL) {
+            filtered = filtered.filter { task ->
+                val isRecurring = !task.repeatMode.isNullOrBlank() && task.repeatMode != "None" && task.repeatMode != "Off"
+                when (criteria.typeFilter) {
+                    TaskTypeFilter.ALL -> true
+                    TaskTypeFilter.RECURRING -> isRecurring
+                    TaskTypeFilter.SINGLE -> !isRecurring
+                    TaskTypeFilter.WITH_NOTES -> !task.comments.isNullOrBlank() || task.description.isNotBlank()
+                    TaskTypeFilter.WITH_SUBTASKS -> task.subTasks.isNotBlank()
+                }
+            }
         }
         
         when (criteria.sort) {

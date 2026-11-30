@@ -46,6 +46,9 @@ import com.example.moderntodo.data.remote.SharedBookService
 import com.example.moderntodo.util.QrScannerHelper
 import com.example.moderntodo.util.SettingsRepository
 import com.example.moderntodo.viewmodel.SortOrder
+import com.example.moderntodo.viewmodel.TaskDateFilter
+import com.example.moderntodo.viewmodel.TaskTimeFilter
+import com.example.moderntodo.viewmodel.TaskTypeFilter
 import com.example.moderntodo.viewmodel.TaskViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -342,6 +345,42 @@ fun HomeScreen(
                                             tint = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.size(18.dp)
                                         )
+                                    }
+
+                                    // Filter & Sort toggle button (on Tasks tab)
+                                    if (currentBottomTab == "Tasks") {
+                                        val activeFilterCount by viewModel.activeFilterCount.collectAsState()
+                                        Spacer(Modifier.width(4.dp))
+                                        IconButton(
+                                            onClick = { showFilterSheet = true },
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (activeFilterCount > 0) MaterialTheme.colorScheme.primaryContainer
+                                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                                )
+                                        ) {
+                                            BadgedBox(
+                                                badge = {
+                                                    if (activeFilterCount > 0) {
+                                                        Badge(
+                                                            containerColor = MaterialTheme.colorScheme.primary,
+                                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                                        ) {
+                                                            Text(activeFilterCount.toString())
+                                                        }
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Tune,
+                                                    contentDescription = "Filter & Sort Tasks",
+                                                    tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
                                     }
 
                                     // Multi-select toggle button (on Tasks tab when tasks exist)
@@ -799,6 +838,12 @@ fun HomeScreen(
                                             }
                                         }
 
+                                        // Interactive Quick Filter Bar for Date, Time, Urgency
+                                        TaskQuickFilterBar(
+                                            viewModel = viewModel,
+                                            onOpenFilterSheet = { showFilterSheet = true }
+                                        )
+
                                         if (hiddenUpcomingCount > 0) {
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
@@ -875,8 +920,12 @@ fun HomeScreen(
 
                                                     Spacer(Modifier.height(6.dp))
 
+                                                    val activeFilterCount by viewModel.activeFilterCount.collectAsState()
+
                                                     Text(
-                                                        text = if (hiddenUpcomingCount > 0)
+                                                        text = if (activeFilterCount > 0)
+                                                            "No tasks match your active filters ($activeFilterCount active). Tap below to reset filters or clear criteria."
+                                                        else if (hiddenUpcomingCount > 0)
                                                             "You have $hiddenUpcomingCount task${if (hiddenUpcomingCount > 1) "s" else ""} scheduled for later. Tap below to view them or create a new one."
                                                         else
                                                             "No pending tasks in '${currentBook?.name ?: "this list"}'. Tap below to create one or view completed.",
@@ -888,7 +937,16 @@ fun HomeScreen(
                                                     Spacer(Modifier.height(20.dp))
 
                                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                        if (hiddenUpcomingCount > 0) {
+                                                        if (activeFilterCount > 0) {
+                                                            FilledTonalButton(
+                                                                onClick = { viewModel.clearAllFilters() },
+                                                                shape = RoundedCornerShape(14.dp)
+                                                            ) {
+                                                                Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                                Spacer(Modifier.width(8.dp))
+                                                                Text("Reset Filters", fontWeight = FontWeight.Bold)
+                                                            }
+                                                        } else if (hiddenUpcomingCount > 0) {
                                                             FilledTonalButton(
                                                                 onClick = { viewModel.toggleShowAllUpcoming() },
                                                                 shape = RoundedCornerShape(14.dp)
@@ -3032,7 +3090,234 @@ fun TaskRow(
 }
 
 // -------------------------------------------------------------
-// Filter & Sort Bottom Sheet
+// Interactive Quick Filter Bar on Task Page
+// -------------------------------------------------------------
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TaskQuickFilterBar(
+    viewModel: TaskViewModel,
+    onOpenFilterSheet: () -> Unit
+) {
+    val activeFilterCount by viewModel.activeFilterCount.collectAsState()
+    val dateFilter by viewModel.filterDate.collectAsState()
+    val priorityFilter by viewModel.filterPriority.collectAsState()
+    val timeFilter by viewModel.filterTime.collectAsState()
+    val isImportant by viewModel.filterImportant.collectAsState()
+    val isFavorite by viewModel.filterFavorite.collectAsState()
+
+    val isAllSelected = activeFilterCount == 0
+
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Clear all active filters chip
+        if (activeFilterCount > 0) {
+            item {
+                FilterChip(
+                    selected = true,
+                    onClick = { viewModel.clearAllFilters() },
+                    label = { Text("Clear ($activeFilterCount)") },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "Clear",
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                        selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.onErrorContainer
+                    ),
+                    shape = RoundedCornerShape(10.dp)
+                )
+            }
+        }
+
+        // All Chip
+        item {
+            FilterChip(
+                selected = isAllSelected,
+                onClick = { viewModel.clearAllFilters() },
+                label = { Text("All") },
+                shape = RoundedCornerShape(10.dp)
+            )
+        }
+
+        // Today Chip
+        item {
+            FilterChip(
+                selected = dateFilter == TaskDateFilter.TODAY,
+                onClick = {
+                    viewModel.setDateFilter(if (dateFilter == TaskDateFilter.TODAY) TaskDateFilter.ALL else TaskDateFilter.TODAY)
+                },
+                label = { Text("Today") },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.Today,
+                        null,
+                        modifier = Modifier.size(14.dp),
+                        tint = if (dateFilter == TaskDateFilter.TODAY) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                shape = RoundedCornerShape(10.dp)
+            )
+        }
+
+        // Tomorrow Chip
+        item {
+            FilterChip(
+                selected = dateFilter == TaskDateFilter.TOMORROW,
+                onClick = {
+                    viewModel.setDateFilter(if (dateFilter == TaskDateFilter.TOMORROW) TaskDateFilter.ALL else TaskDateFilter.TOMORROW)
+                },
+                label = { Text("Tomorrow") },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.WbSunny,
+                        null,
+                        modifier = Modifier.size(14.dp),
+                        tint = if (dateFilter == TaskDateFilter.TOMORROW) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                shape = RoundedCornerShape(10.dp)
+            )
+        }
+
+        // Overdue Chip
+        item {
+            FilterChip(
+                selected = dateFilter == TaskDateFilter.OVERDUE,
+                onClick = {
+                    viewModel.setDateFilter(if (dateFilter == TaskDateFilter.OVERDUE) TaskDateFilter.ALL else TaskDateFilter.OVERDUE)
+                },
+                label = { Text("Overdue") },
+                leadingIcon = {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFEF4444))
+                    )
+                },
+                shape = RoundedCornerShape(10.dp)
+            )
+        }
+
+        // Urgent P1 Chip
+        item {
+            FilterChip(
+                selected = priorityFilter == 1,
+                onClick = {
+                    viewModel.setFilterPriority(if (priorityFilter == 1) null else 1)
+                },
+                label = { Text("P1 Urgent") },
+                leadingIcon = {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFDC2626))
+                    )
+                },
+                shape = RoundedCornerShape(10.dp)
+            )
+        }
+
+        // High P2 Chip
+        item {
+            FilterChip(
+                selected = priorityFilter == 2,
+                onClick = {
+                    viewModel.setFilterPriority(if (priorityFilter == 2) null else 2)
+                },
+                label = { Text("P2 High") },
+                leadingIcon = {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFEA580C))
+                    )
+                },
+                shape = RoundedCornerShape(10.dp)
+            )
+        }
+
+        // Has Time / Alarm Chip
+        item {
+            val isTimeActive = timeFilter == TaskTimeFilter.HAS_TIME || timeFilter == TaskTimeFilter.HAS_ALARM
+            FilterChip(
+                selected = isTimeActive,
+                onClick = {
+                    viewModel.setTimeFilter(if (isTimeActive) TaskTimeFilter.ALL else TaskTimeFilter.HAS_TIME)
+                },
+                label = { Text("Has Time") },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.Schedule,
+                        null,
+                        modifier = Modifier.size(14.dp),
+                        tint = if (isTimeActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                shape = RoundedCornerShape(10.dp)
+            )
+        }
+
+        // Flagged / Important
+        item {
+            FilterChip(
+                selected = isImportant,
+                onClick = { viewModel.toggleFilterImportant() },
+                label = { Text("Flagged") },
+                leadingIcon = {
+                    Icon(
+                        Icons.Filled.Flag,
+                        null,
+                        modifier = Modifier.size(14.dp),
+                        tint = if (isImportant) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                shape = RoundedCornerShape(10.dp)
+            )
+        }
+
+        // Starred / Favorite
+        item {
+            FilterChip(
+                selected = isFavorite,
+                onClick = { viewModel.toggleFilterFavorite() },
+                label = { Text("Starred") },
+                leadingIcon = {
+                    Icon(
+                        Icons.Filled.Star,
+                        null,
+                        modifier = Modifier.size(14.dp),
+                        tint = if (isFavorite) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                shape = RoundedCornerShape(10.dp)
+            )
+        }
+
+        // All Filters button
+        item {
+            SuggestionChip(
+                onClick = onOpenFilterSheet,
+                label = { Text("More Filters ⚙️") },
+                shape = RoundedCornerShape(10.dp)
+            )
+        }
+    }
+}
+
+// -------------------------------------------------------------
+// Comprehensive Filter & Sort Bottom Sheet
 // -------------------------------------------------------------
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -3045,45 +3330,209 @@ fun FilterSheet(
     val filterImportant by viewModel.filterImportant.collectAsState()
     val filterFavorite by viewModel.filterFavorite.collectAsState()
     val filterPriority by viewModel.filterPriority.collectAsState()
-    val showAllUpcoming by viewModel.showAllUpcoming.collectAsState()
+    val filterDate by viewModel.filterDate.collectAsState()
+    val filterTime by viewModel.filterTime.collectAsState()
+    val filterType by viewModel.filterType.collectAsState()
+    val activeFilterCount by viewModel.activeFilterCount.collectAsState()
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.padding(16.dp).fillMaxWidth().navigationBarsPadding()) {
-            Text("Filter & Sort", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(16.dp))
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            // Header Row: Title & Reset Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Filter & Sort",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (activeFilterCount > 0) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "$activeFilterCount active",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
 
+                if (activeFilterCount > 0) {
+                    TextButton(onClick = { viewModel.clearAllFilters() }) {
+                        Text(
+                            "Reset All",
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 1. Search Query
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { viewModel.updateSearchQuery(it) },
-                label = { Text("Search Title") },
+                placeholder = { Text("Filter by keyword, title, tag...") },
                 modifier = Modifier.fillMaxWidth(),
-                leadingIcon = { Icon(Icons.Filled.Search, null) }
+                leadingIcon = { Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.primary) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp)
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
-            Text("Sort Order", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // 2. Date Filter Section
+            Text(
+                text = "DATE / DEADLINE",
+                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.sp),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
             Spacer(modifier = Modifier.height(8.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = sortOrder == SortOrder.DATE_CREATED_DESC, onClick = { viewModel.updateSortOrder(SortOrder.DATE_CREATED_DESC) }, label = { Text("Newest") })
-                FilterChip(selected = sortOrder == SortOrder.PRIORITY_ASC, onClick = { viewModel.updateSortOrder(SortOrder.PRIORITY_ASC) }, label = { Text("Priority") })
-                FilterChip(selected = sortOrder == SortOrder.TITLE_ASC, onClick = { viewModel.updateSortOrder(SortOrder.TITLE_ASC) }, label = { Text("A-Z") })
-                FilterChip(selected = sortOrder == SortOrder.DEADLINE_ASC, onClick = { viewModel.updateSortOrder(SortOrder.DEADLINE_ASC) }, label = { Text("Deadline") })
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    Pair(TaskDateFilter.ALL, "All"),
+                    Pair(TaskDateFilter.TODAY, "Today"),
+                    Pair(TaskDateFilter.TOMORROW, "Tomorrow"),
+                    Pair(TaskDateFilter.THIS_WEEK, "This Week")
+                ).forEach { (f, label) ->
+                    FilterChip(
+                        selected = filterDate == f,
+                        onClick = { viewModel.setDateFilter(f) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    Pair(TaskDateFilter.OVERDUE, "Overdue ⚠"),
+                    Pair(TaskDateFilter.HAS_DATE, "Has Due Date"),
+                    Pair(TaskDateFilter.NO_DATE, "No Date")
+                ).forEach { (f, label) ->
+                    FilterChip(
+                        selected = filterDate == f,
+                        onClick = { viewModel.setDateFilter(f) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-            Text("Filter by Priority", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // 3. Time & Reminder Filter Section
+            Text(
+                text = "TIME & REMINDERS",
+                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.sp),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
             Spacer(modifier = Modifier.height(8.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    Pair(TaskTimeFilter.ALL, "Any Time"),
+                    Pair(TaskTimeFilter.HAS_TIME, "Has Time ⏰"),
+                    Pair(TaskTimeFilter.HAS_ALARM, "Full Alarm 🔔")
+                ).forEach { (t, label) ->
+                    FilterChip(
+                        selected = filterTime == t,
+                        onClick = { viewModel.setTimeFilter(t) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    Pair(TaskTimeFilter.MORNING, "Morning (AM)"),
+                    Pair(TaskTimeFilter.AFTERNOON, "Afternoon"),
+                    Pair(TaskTimeFilter.EVENING, "Evening (PM)")
+                ).forEach { (t, label) ->
+                    FilterChip(
+                        selected = filterTime == t,
+                        onClick = { viewModel.setTimeFilter(t) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // 4. Urgency & Priority Section
+            Text(
+                text = "URGENCY & PRIORITY",
+                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.sp),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 FilterChip(
                     selected = filterPriority == null,
                     onClick = { viewModel.setFilterPriority(null) },
-                    label = { Text("All") }
+                    label = { Text("All") },
+                    shape = RoundedCornerShape(10.dp)
                 )
                 com.example.moderntodo.util.PriorityLevel.values().forEach { pLevel ->
+                    val isSelected = filterPriority == pLevel.level
                     FilterChip(
-                        selected = filterPriority == pLevel.level,
+                        selected = isSelected,
                         onClick = {
-                            viewModel.setFilterPriority(if (filterPriority == pLevel.level) null else pLevel.level)
+                            viewModel.setFilterPriority(if (isSelected) null else pLevel.level)
                         },
                         label = { Text(pLevel.code) },
                         leadingIcon = {
@@ -3093,21 +3542,133 @@ fun FilterSheet(
                                     .clip(CircleShape)
                                     .background(pLevel.color)
                             )
-                        }
+                        },
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = filterImportant,
+                    onClick = { viewModel.toggleFilterImportant() },
+                    label = { Text("Flagged / Important") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Flag,
+                            contentDescription = null,
+                            tint = if (filterImportant) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    shape = RoundedCornerShape(10.dp)
+                )
+                FilterChip(
+                    selected = filterFavorite,
+                    onClick = { viewModel.toggleFilterFavorite() },
+                    label = { Text("Starred") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = null,
+                            tint = if (filterFavorite) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    shape = RoundedCornerShape(10.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // 5. Task Attributes & Type Section
+            Text(
+                text = "TASK ATTRIBUTES",
+                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.sp),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    Pair(TaskTypeFilter.ALL, "All"),
+                    Pair(TaskTypeFilter.RECURRING, "Repeating 🔄"),
+                    Pair(TaskTypeFilter.SINGLE, "Single-time")
+                ).forEach { (ty, label) ->
+                    FilterChip(
+                        selected = filterType == ty,
+                        onClick = { viewModel.setTypeFilter(ty) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    Pair(TaskTypeFilter.WITH_NOTES, "Has Notes / Description"),
+                    Pair(TaskTypeFilter.WITH_SUBTASKS, "Has Subtasks Checklist")
+                ).forEach { (ty, label) ->
+                    FilterChip(
+                        selected = filterType == ty,
+                        onClick = { viewModel.setTypeFilter(ty) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        shape = RoundedCornerShape(10.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-            Text("Other Filters", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // 6. Sort Order Section
+            Text(
+                text = "SORT BY",
+                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.sp),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
             Spacer(modifier = Modifier.height(8.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = filterImportant, onClick = { viewModel.toggleFilterImportant() }, label = { Text("Flagged") }, leadingIcon = { if (filterImportant) Icon(Icons.Filled.Flag, null) })
-                FilterChip(selected = filterFavorite, onClick = { viewModel.toggleFilterFavorite() }, label = { Text("Favorite") }, leadingIcon = { if (filterFavorite) Icon(Icons.Filled.Star, null) })
-                FilterChip(selected = showAllUpcoming, onClick = { viewModel.toggleShowAllUpcoming() }, label = { Text("Show >3 days") }, leadingIcon = { if (showAllUpcoming) Icon(Icons.Filled.Visibility, null) })
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    Pair(SortOrder.DATE_CREATED_DESC, "Newest"),
+                    Pair(SortOrder.DATE_CREATED_ASC, "Oldest"),
+                    Pair(SortOrder.PRIORITY_ASC, "Priority"),
+                    Pair(SortOrder.DEADLINE_ASC, "Deadline"),
+                    Pair(SortOrder.TITLE_ASC, "A-Z")
+                ).forEach { (s, label) ->
+                    FilterChip(
+                        selected = sortOrder == s,
+                        onClick = { viewModel.updateSortOrder(s) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // 7. Apply Button
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Apply & Close", fontWeight = FontWeight.Bold)
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
