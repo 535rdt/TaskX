@@ -799,7 +799,7 @@ fun HomeScreen(
                                             }
                                         }
 
-                                        if (hiddenUpcomingCount > 0 || showAllUpcoming) {
+                                        if (hiddenUpcomingCount > 0) {
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = if (showAllUpcoming) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),

@@ -122,7 +122,7 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
     private val _filterPriority = MutableStateFlow<Int?>(null)
     val filterPriority = _filterPriority.asStateFlow()
 
-    private val _showAllUpcoming = MutableStateFlow(false)
+    private val _showAllUpcoming = MutableStateFlow(true)
     val showAllUpcoming = _showAllUpcoming.asStateFlow()
 
     private val _lastRepeatedClonedTaskId = MutableStateFlow<Int?>(null)
@@ -164,17 +164,11 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
         var filtered = tasks.filter { !it.isProjectTask }
 
         // Normal task section:
-        // - Single time tasks (non-recurring): always shown. The 3-day advance filter is NOT applicable to single-time tasks.
-        // - Recurring tasks (Daily, Weekly, etc.): only repeat tasks due within 3 days are shown (or only today if toggle is OFF).
-        //   Repeat tasks due further ahead are hidden into upcoming.
+        // - Single time tasks: always shown. Never hidden.
+        // - Tasks with a due date or time (dueDate != null || dueTime != null): ALWAYS SHOWN!
+        //   A task with an explicit due date should never hide from the user's task list.
+        // - Only recurring tasks scheduled far in advance (>3 days) without an immediate due date can be collapsed.
         if (!showUpcoming && criteria.query.isBlank()) {
-            val endOfToday = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 23)
-                set(Calendar.MINUTE, 59)
-                set(Calendar.SECOND, 59)
-                set(Calendar.MILLISECOND, 999)
-            }.timeInMillis
-
             val threeDaysAhead = Calendar.getInstance().apply {
                 add(Calendar.DAY_OF_YEAR, 3)
                 set(Calendar.HOUR_OF_DAY, 23)
@@ -186,17 +180,20 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
             filtered = filtered.filter { task ->
                 val isRecurring = !task.repeatMode.isNullOrBlank() && task.repeatMode != "None" && task.repeatMode != "Off"
                 if (!isRecurring) {
-                    // Single time task: NOT applicable to 3-day hide rule. Always show!
+                    // Single time task: NOT applicable to hide rule. Always show!
+                    true
+                } else if (task.dueDate != null || task.dueTime != null) {
+                    // Due date task: NEVER hide! Always show tasks that have a scheduled due date.
                     true
                 } else {
-                    // Repeat task: ONLY show when the due date (due date is today or overdue).
-                    val due = task.dueDate ?: task.dueTime ?: task.repeatStarts
+                    // Recurring task with only repeatStarts: show if within 3 days ahead or not set
+                    val due = task.repeatStarts
                     if (due == null) {
                         true
                     } else if (showThreeDaysEarly) {
                         due <= threeDaysAhead
                     } else {
-                        due <= endOfToday
+                        true
                     }
                 }
             }
@@ -229,13 +226,6 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
         if (showUpcoming) {
             0
         } else {
-            val endOfToday = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 23)
-                set(Calendar.MINUTE, 59)
-                set(Calendar.SECOND, 59)
-                set(Calendar.MILLISECOND, 999)
-            }.timeInMillis
-
             val threeDaysAhead = Calendar.getInstance().apply {
                 add(Calendar.DAY_OF_YEAR, 3)
                 set(Calendar.HOUR_OF_DAY, 23)
@@ -247,16 +237,12 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
             tasks.count { task ->
                 if (task.isProjectTask) return@count false
                 val isRecurring = !task.repeatMode.isNullOrBlank() && task.repeatMode != "None" && task.repeatMode != "Off"
-                if (!isRecurring) {
-                    // Single-time tasks are never hidden by 3-day rule
+                if (!isRecurring || task.dueDate != null || task.dueTime != null) {
+                    // Single-time tasks and explicit due date tasks are never hidden
                     false
                 } else {
-                    val due = task.dueDate ?: task.dueTime ?: task.repeatStarts ?: return@count false
-                    if (showThreeDaysEarly) {
-                        due > threeDaysAhead
-                    } else {
-                        due > endOfToday
-                    }
+                    val due = task.repeatStarts ?: return@count false
+                    due > threeDaysAhead
                 }
             }
         }
