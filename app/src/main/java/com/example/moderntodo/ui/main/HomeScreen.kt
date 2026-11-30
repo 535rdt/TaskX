@@ -289,7 +289,7 @@ fun HomeScreen(
                                     Column(modifier = Modifier.padding(start = 2.dp)) {
                                         Text(
                                             text = when (currentBottomTab) {
-                                                "Project Tasks" -> "Project Tasks"
+                                                "Project Tasks" -> "Project Hub"
                                                 "Projects" -> "Projects"
                                                 "Calendar" -> "Calendar"
                                                 else -> currentBook?.name ?: "Tasks"
@@ -303,6 +303,18 @@ fun HomeScreen(
                                             val completedCount = allTasks.count { it.bookId == currentBookId && it.isCompleted }
                                             Text(
                                                 text = "${pendingTasks.size} pending • $completedCount completed",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        } else if (currentBottomTab == "Project Tasks") {
+                                            val selectedProjId by viewModel.selectedProjectId.collectAsState()
+                                            val projName = if (selectedProjId != null) {
+                                                projectTaskBooks.find { it.id == selectedProjId }?.name ?: "All Projects"
+                                            } else "Portfolio • All Projects"
+                                            Text(
+                                                text = projName,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,

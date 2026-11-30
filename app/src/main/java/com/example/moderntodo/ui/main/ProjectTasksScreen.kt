@@ -2,12 +2,12 @@ package com.example.moderntodo.ui.main
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Comment
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -24,9 +23,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,6 +41,7 @@ import com.example.moderntodo.viewmodel.SortOrder
 import com.example.moderntodo.viewmodel.TaskViewModel
 import java.text.SimpleDateFormat
 import java.util.*
+
 sealed class ProjectFeedItem {
     abstract val key: String
     abstract val isCompleted: Boolean
@@ -93,8 +95,13 @@ fun ProjectTasksScreen(
     val priorityFilter by viewModel.projectPriorityFilter.collectAsState()
     val sortOrder by viewModel.projectSortOrder.collectAsState()
 
-    var projectViewMode by remember { mutableStateOf("All") } // "All", "Tasks", or "Notes"
+    // 3 Primary View Modes: "Feed", "Workflow", "Notes"
+    var projectViewMode by remember { mutableStateOf("Feed") }
+    // Quick Tag Filter: "All", "Urgent", "Due Soon", "Working", "Starred"
+    var quickFilterTag by remember { mutableStateOf("All") }
+
     var showFilterSheet by remember { mutableStateOf(false) }
+    var showCreateProjectDialog by remember { mutableStateOf(false) }
 
     // Multi-select project tasks deletion state
     val selectedProjectTaskIds = remember { mutableStateListOf<Int>() }
@@ -109,6 +116,29 @@ fun ProjectTasksScreen(
         selectedProjectTaskIds.clear()
     }
 
+    // Active project metadata
+    val selectedProject = remember(projectTaskBooks, selectedProjectId) {
+        projectTaskBooks.find { it.id == selectedProjectId }
+    }
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val currentProjectColor = remember(selectedProjectId, primaryColor) {
+        selectedProjectId?.let { ProjectPreferences.getColorHex(it) }?.let {
+            parseProjectColor(it, primaryColor)
+        } ?: primaryColor
+    }
+    val currentProjectIcon = remember(selectedProjectId) {
+        selectedProjectId?.let { ProjectPreferences.getIconName(it) }?.let {
+            getIconForName(it)
+        } ?: Icons.Filled.Folder
+    }
+    val currentProjectDesc = remember(selectedProjectId) {
+        selectedProjectId?.let { ProjectPreferences.getDescription(it) } ?: ""
+    }
+    val currentProjectDeadline = remember(selectedProjectId) {
+        selectedProjectId?.let { ProjectPreferences.getDeadline(it) }
+    }
+
+    // Notes filtered for this project & query
     val filteredNotes = remember(projectNotes, allProjectNotes, selectedProjectId, searchQuery) {
         val base = if (selectedProjectId != null) {
             projectNotes.filter { it.projectId == selectedProjectId }
@@ -125,7 +155,60 @@ fun ProjectTasksScreen(
         }
     }
 
+    // Target tasks for metric calculations
+    val targetTasks = remember(allProjectTasks, selectedProjectId) {
+        if (selectedProjectId != null) {
+            allProjectTasks.filter { it.projectId == selectedProjectId || it.bookId == selectedProjectId }
+        } else {
+            allProjectTasks
+        }
+    }
+    val pendingTasksCount = remember(targetTasks) {
+        targetTasks.count { !it.isCompleted && (it.status == null || it.status == "Pending") }
+    }
+    val workingTasksCount = remember(targetTasks) {
+        targetTasks.count { !it.isCompleted && (it.status == "Working" || it.status == "In Progress") }
+    }
+    val completedTasksCount = remember(targetTasks) {
+        targetTasks.count { it.isCompleted || it.status == "Completed" || it.status == "Full Complete" }
+    }
+    val totalTasksCount = targetTasks.size
+    val progressPercentage = if (totalTasksCount > 0) {
+        completedTasksCount.toFloat() / totalTasksCount.toFloat()
+    } else 0f
+    val notesCount = filteredNotes.size
+
+    // Tasks filtered by search & quick filter tags
+    val displayedTasks = remember(
+        projectTasks,
+        searchQuery,
+        quickFilterTag,
+        statusFilter,
+        priorityFilter
+    ) {
+        projectTasks.filter { task ->
+            val matchesSearch = searchQuery.isBlank() ||
+                task.title.contains(searchQuery, ignoreCase = true) ||
+                task.description.contains(searchQuery, ignoreCase = true) ||
+                task.assignee.contains(searchQuery, ignoreCase = true)
+
+            val matchesQuickTag = when (quickFilterTag) {
+                "Urgent" -> {
+                    val p = PriorityLevel.fromTask(task)
+                    p == PriorityLevel.URGENT || p == PriorityLevel.HIGH
+                }
+                "Due Soon" -> task.dueDate != null || task.dueTime != null
+                "Working" -> task.status == "Working" || task.status == "In Progress"
+                "Starred" -> task.isImportant
+                else -> true
+            }
+
+            matchesSearch && matchesQuickTag
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
+        // Multi-select banner
         if (isProjectSelectionMode) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant,
@@ -151,7 +234,7 @@ fun ProjectTasksScreen(
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        val allProjTasks = projectTasks
+                        val allProjTasks = displayedTasks
                         val allSelected = allProjTasks.isNotEmpty() && allProjTasks.all { it.id in selectedProjectTaskIds }
                         IconButton(onClick = {
                             if (allSelected) {
@@ -178,152 +261,261 @@ fun ProjectTasksScreen(
             }
         }
 
-        if (showProjectDeleteMultipleConfirm) {
-            AlertDialog(
-                onDismissRequest = { showProjectDeleteMultipleConfirm = false },
-                title = { Text("Delete ${selectedProjectTaskIds.size} Tasks?") },
-                text = { Text("Are you sure you want to permanently delete these ${selectedProjectTaskIds.size} selected project tasks? This action cannot be undone.") },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            val tasksToDelete = projectTasks.filter { it.id in selectedProjectTaskIds }
-                            viewModel.deleteTasks(tasksToDelete, context)
-                            val count = tasksToDelete.size
-                            selectedProjectTaskIds.clear()
-                            showProjectDeleteMultipleConfirm = false
-                            Toast.makeText(context, "Deleted $count tasks", Toast.LENGTH_SHORT).show()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
-                    ) {
-                        Text("Delete", color = Color.White)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showProjectDeleteMultipleConfirm = false }) {
-                        Text("Cancel")
-                    }
-                }
-            )
-        }
-
         // -------------------------------------------------------------
-        // 1. Projects Horizontal Selector Strip
+        // 1. Projects Carousel & Quick Selector
         // -------------------------------------------------------------
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 1.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(top = 10.dp, bottom = 8.dp)) {
+            Column(modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // "All Projects" Chip
+                    // "All Projects / Portfolio" Card
                     item {
                         val isAllSelected = selectedProjectId == null
-                        val totalProjectTasksCount = allProjectTasks.size
-                        FilterChip(
-                            selected = isAllSelected,
+                        val totalProjectTasks = allProjectTasks.size
+                        val totalDone = allProjectTasks.count { it.isCompleted || it.status == "Completed" || it.status == "Full Complete" }
+                        val overallPct = if (totalProjectTasks > 0) (totalDone * 100 / totalProjectTasks) else 0
+
+                        Surface(
                             onClick = { viewModel.selectProjectFilter(null) },
-                            label = {
-                                Text(
-                                    text = "All Projects ($totalProjectTasksCount)",
-                                    fontWeight = if (isAllSelected) FontWeight.Bold else FontWeight.Normal
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.FolderShared,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        )
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isAllSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            border = if (isAllSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            modifier = Modifier.height(68.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isAllSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Dashboard,
+                                            contentDescription = null,
+                                            tint = if (isAllSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "All Projects",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = if (isAllSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (isAllSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "$totalProjectTasks tasks • $overallPct% done",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isAllSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
 
-                    // Individual Project Chips
+                    // Individual Project Cards
                     items(projectTaskBooks) { project ->
                         val projId = project.id ?: 0
                         val isSelected = selectedProjectId == projId
-                        val projectTasksCount = allProjectTasks.count { (it.projectId == projId || it.bookId == projId) }
-                        val projectColorHex = ProjectPreferences.getColorHex(projId)
-                        val projectColor = try {
-                            Color(android.graphics.Color.parseColor(projectColorHex))
-                        } catch (e: Exception) {
-                            MaterialTheme.colorScheme.primary
-                        }
+                        val projectTasksList = allProjectTasks.filter { (it.projectId == projId || it.bookId == projId) }
+                        val projectTasksCount = projectTasksList.size
+                        val doneCount = projectTasksList.count { it.isCompleted || it.status == "Completed" || it.status == "Full Complete" }
+                        val pct = if (projectTasksCount > 0) (doneCount * 100 / projectTasksCount) else 0
 
-                        FilterChip(
-                            selected = isSelected,
+                        val projectColorHex = ProjectPreferences.getColorHex(projId)
+                        val projectColor = parseProjectColor(projectColorHex, MaterialTheme.colorScheme.primary)
+                        val projectIcon = getIconForName(ProjectPreferences.getIconName(projId))
+
+                        Surface(
                             onClick = {
                                 viewModel.selectProjectFilter(if (isSelected) null else projId)
                             },
-                            label = {
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) projectColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            border = if (isSelected) BorderStroke(1.5.dp, projectColor) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                            modifier = Modifier.height(68.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = projectColor.copy(alpha = 0.2f),
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = projectIcon,
+                                            contentDescription = null,
+                                            tint = projectColor,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = project.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (isSelected) projectColor else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "$projectTasksCount tasks • $pct%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // "+ New Project" Card
+                    item {
+                        Surface(
+                            onClick = { showCreateProjectDialog = true },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.height(68.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Add,
+                                            contentDescription = "New Project",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "${project.name} ($projectTasksCount)",
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    text = "New Project",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                            },
-                            leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(projectColor)
-                                )
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = projectColor.copy(alpha = 0.2f),
-                                selectedLabelColor = projectColor
-                            )
-                        )
+                            }
+                        }
                     }
                 }
 
+                Spacer(modifier = Modifier.height(10.dp))
+
                 // -------------------------------------------------------------
-                // 2. Search & Filter Row
+                // 2. Project Hero Dashboard Card
+                // -------------------------------------------------------------
+                ProjectHeroDashboard(
+                    selectedProjectId = selectedProjectId,
+                    projectName = selectedProject?.name ?: "Project Portfolio",
+                    projectColor = currentProjectColor,
+                    projectIcon = currentProjectIcon,
+                    description = currentProjectDesc,
+                    deadline = currentProjectDeadline,
+                    totalTasks = totalTasksCount,
+                    pendingTasks = pendingTasksCount,
+                    workingTasks = workingTasksCount,
+                    completedTasks = completedTasksCount,
+                    notesCount = notesCount,
+                    progressPercentage = progressPercentage,
+                    onAddTask = { onAddNewTask(selectedProjectId) },
+                    onAddNote = onAddNote,
+                    onOpenTemplates = onOpenTemplates
+                )
+
+                // -------------------------------------------------------------
+                // 3. Segmented Workflow View Switcher (Feed / Workflow / Notes)
                 // -------------------------------------------------------------
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { viewModel.updateProjectSearchQuery(it) },
-                        placeholder = { Text("Search project tasks...") },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { viewModel.updateProjectSearchQuery("") }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
+                    // Segment Tabs
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(
+                                Triple("Feed", Icons.Outlined.Dashboard, "Feed (${displayedTasks.size + filteredNotes.size})"),
+                                Triple("Workflow", Icons.Outlined.ViewKanban, "Workflow ($totalTasksCount)"),
+                                Triple("Notes", Icons.Outlined.Description, "Notes ($notesCount)")
+                            ).forEach { (mode, icon, label) ->
+                                val isSelected = projectViewMode == mode
+                                Surface(
+                                    onClick = { projectViewMode = mode },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp),
+                                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
-                        },
-                        shape = RoundedCornerShape(12.dp)
-                    )
+                        }
+                    }
 
-                    Spacer(modifier = Modifier.width(8.dp))
-
+                    // Filter & Sort Sheet Button
                     FilledTonalIconButton(
                         onClick = { showFilterSheet = true },
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(42.dp),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
-                        val hasActiveFilters = statusFilter != "All" || priorityFilter != null
+                        val hasActiveFilters = statusFilter != "All" || priorityFilter != null || sortOrder != SortOrder.PRIORITY_ASC
                         Box {
-                            Icon(Icons.Filled.FilterList, contentDescription = "Filters")
+                            Icon(Icons.Filled.FilterList, contentDescription = "Filters", modifier = Modifier.size(20.dp))
                             if (hasActiveFilters) {
                                 Box(
                                     modifier = Modifier
@@ -338,347 +530,236 @@ fun ProjectTasksScreen(
                 }
 
                 // -------------------------------------------------------------
-                // 2.5 Unified View Selector: All vs Tasks vs Notes vs Completed
+                // 4. Search & Quick Filter Pills Carousel
                 // -------------------------------------------------------------
-                val totalUnifiedCount = projectTasks.size + filteredNotes.size
-                val completedProjectTasksCount = remember(allProjectTasks, selectedProjectId) {
-                    val base = if (selectedProjectId != null) {
-                        allProjectTasks.filter { it.projectId == selectedProjectId || it.bookId == selectedProjectId }
-                    } else {
-                        allProjectTasks
-                    }
-                    base.count { it.isCompleted || it.status == "Completed" || it.status == "Full Complete" }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { viewModel.updateProjectSearchQuery(it) },
+                        placeholder = { Text("Search project tasks, notes...", style = MaterialTheme.typography.bodySmall) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { viewModel.updateProjectSearchQuery("") }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        textStyle = MaterialTheme.typography.bodyMedium
+                    )
                 }
 
+                // Quick Filter Tags (All, Urgent, Due Soon, Working, Starred)
                 LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    item {
-                        val isAllSelected = projectViewMode == "All" && statusFilter != "Completed"
-                        FilterChip(
-                            selected = isAllSelected,
-                            onClick = {
-                                projectViewMode = "All"
-                                if (statusFilter == "Completed") viewModel.updateProjectStatusFilter("All")
-                            },
-                            label = { Text("All ($totalUnifiedCount)") },
-                            leadingIcon = { Icon(Icons.Outlined.Dashboard, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        )
-                    }
-                    item {
-                        val isTasksSelected = projectViewMode == "Tasks" && statusFilter != "Completed"
-                        FilterChip(
-                            selected = isTasksSelected,
-                            onClick = {
-                                projectViewMode = "Tasks"
-                                if (statusFilter == "Completed") viewModel.updateProjectStatusFilter("All")
-                            },
-                            label = { Text("Tasks (${projectTasks.size})") },
-                            leadingIcon = { Icon(Icons.Outlined.Checklist, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        )
-                    }
-                    item {
-                        val isNotesSelected = projectViewMode == "Notes"
-                        FilterChip(
-                            selected = isNotesSelected,
-                            onClick = {
-                                projectViewMode = "Notes"
-                                if (statusFilter == "Completed") viewModel.updateProjectStatusFilter("All")
-                            },
-                            label = { Text("Notes (${filteredNotes.size})") },
-                            leadingIcon = { Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        )
-                    }
-                    item {
-                        val isCompletedSelected = statusFilter == "Completed"
-                        FilterChip(
-                            selected = isCompletedSelected,
-                            onClick = {
-                                if (isCompletedSelected) {
-                                    viewModel.updateProjectStatusFilter("All")
-                                } else {
-                                    viewModel.updateProjectStatusFilter("Completed")
-                                    projectViewMode = "Tasks"
-                                }
-                            },
-                            label = { Text("Completed ($completedProjectTasksCount)") },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.CheckCircle,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = if (isCompletedSelected) MaterialTheme.colorScheme.primary else Color(0xFF10B981)
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFF10B981).copy(alpha = 0.2f),
-                                selectedLabelColor = Color(0xFF10B981)
-                            )
-                        )
-                    }
-                }
-            }
-        }
-
-        // -------------------------------------------------------------
-        // 3. Project Tasks & Notes Unified Content (Ordered by Time & Priority)
-        // -------------------------------------------------------------
-        val feedItems: List<ProjectFeedItem> = remember(
-            projectTasks,
-            filteredNotes,
-            allProjectTasks,
-            projectViewMode,
-            sortOrder
-        ) {
-            val items = mutableListOf<ProjectFeedItem>()
-
-            if (projectViewMode == "All" || projectViewMode == "Tasks") {
-                items.addAll(projectTasks.map { ProjectFeedItem.Task(it) })
-            }
-
-            if (projectViewMode == "All" || projectViewMode == "Notes") {
-                items.addAll(filteredNotes.map { note ->
-                    val attachedIds = note.attachedTaskIds.split(",").mapNotNull { it.trim().toIntOrNull() }
-                    val attached = allProjectTasks.filter { attachedIds.contains(it.id) }
-                    ProjectFeedItem.Note(note, attached)
-                })
-            }
-
-            when (sortOrder) {
-                SortOrder.PRIORITY_ASC -> {
-                    // Priority & Time: Active items first, then Priority (P1 -> P4), then Time (earliest deadline / latest activity)
-                    items.sortedWith { a, b ->
-                        if (a.isCompleted != b.isCompleted) {
-                            return@sortedWith if (a.isCompleted) 1 else -1
-                        }
-                        val pCompare = a.priorityLevel.level.compareTo(b.priorityLevel.level)
-                        if (pCompare != 0) {
-                            return@sortedWith pCompare
-                        }
-                        val aDue = (a as? ProjectFeedItem.Task)?.task?.dueDate
-                        val bDue = (b as? ProjectFeedItem.Task)?.task?.dueDate
-                        when {
-                            aDue != null && bDue != null -> {
-                                val aTime = aDue + ((a as ProjectFeedItem.Task).task.dueTime ?: 0L)
-                                val bTime = bDue + ((b as ProjectFeedItem.Task).task.dueTime ?: 0L)
-                                aTime.compareTo(bTime)
-                            }
-                            aDue != null && bDue == null -> -1
-                            aDue == null && bDue != null -> 1
-                            else -> b.sortTimestamp.compareTo(a.sortTimestamp)
-                        }
-                    }
-                }
-                SortOrder.DEADLINE_ASC -> {
-                    // Time / Deadline Primary: Active first, then nearest deadline / recent update, then priority
-                    items.sortedWith { a, b ->
-                        if (a.isCompleted != b.isCompleted) {
-                            return@sortedWith if (a.isCompleted) 1 else -1
-                        }
-                        val aDue = (a as? ProjectFeedItem.Task)?.task?.dueDate
-                        val bDue = (b as? ProjectFeedItem.Task)?.task?.dueDate
-                        when {
-                            aDue != null && bDue != null -> {
-                                val aTime = aDue + ((a as ProjectFeedItem.Task).task.dueTime ?: 0L)
-                                val bTime = bDue + ((b as ProjectFeedItem.Task).task.dueTime ?: 0L)
-                                val tCompare = aTime.compareTo(bTime)
-                                if (tCompare != 0) tCompare else a.priorityLevel.level.compareTo(b.priorityLevel.level)
-                            }
-                            aDue != null && bDue == null -> -1
-                            aDue == null && bDue != null -> 1
-                            else -> {
-                                val tCompare = b.sortTimestamp.compareTo(a.sortTimestamp)
-                                if (tCompare != 0) tCompare else a.priorityLevel.level.compareTo(b.priorityLevel.level)
-                            }
-                        }
-                    }
-                }
-                SortOrder.DATE_CREATED_DESC -> {
-                    items.sortedWith { a, b ->
-                        if (a.isCompleted != b.isCompleted) {
-                            return@sortedWith if (a.isCompleted) 1 else -1
-                        }
-                        b.sortTimestamp.compareTo(a.sortTimestamp)
-                    }
-                }
-                SortOrder.TITLE_ASC -> {
-                    items.sortedWith { a, b ->
-                        if (a.isCompleted != b.isCompleted) {
-                            return@sortedWith if (a.isCompleted) 1 else -1
-                        }
-                        a.title.compareTo(b.title, ignoreCase = true)
-                    }
-                }
-                else -> {
-                    items.sortedWith { a, b ->
-                        if (a.isCompleted != b.isCompleted) {
-                            return@sortedWith if (a.isCompleted) 1 else -1
-                        }
-                        val pCompare = a.priorityLevel.level.compareTo(b.priorityLevel.level)
-                        if (pCompare != 0) pCompare else b.sortTimestamp.compareTo(a.sortTimestamp)
-                    }
-                }
-            }
-        }
-
-        if (feedItems.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Outlined.Assignment,
-                        contentDescription = null,
-                        modifier = Modifier.size(72.dp),
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = if (searchQuery.isNotBlank() || statusFilter != "All" || priorityFilter != null) {
-                            "No project items match your filters"
-                        } else {
-                            "No project tasks or notes yet"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Track your project execution and documentation seamlessly in one prioritized timeline.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(20.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { onAddNewTask(selectedProjectId) },
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Add Task")
-                        }
-                        OutlinedButton(
-                            onClick = { onAddNote() },
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Filled.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Add Note")
-                        }
-                    }
-                }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 88.dp, top = 8.dp)
-            ) {
-                items(feedItems, key = { it.key }) { item ->
-                    when (item) {
-                        is ProjectFeedItem.Task -> {
-                            val task = item.task
-                            val isSelected = selectedProjectTaskIds.contains(task.id)
-                            val dismissState = rememberSwipeToDismissBoxState(
-                                confirmValueChange = {
-                                    if (it == SwipeToDismissBoxValue.EndToStart) {
-                                        viewModel.deleteTask(task, context)
-                                        true
-                                    } else false
-                                }
-                            )
-
-                            val isDismissing = dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
-
-                            SwipeToDismissBox(
-                                state = dismissState,
-                                enableDismissFromStartToEnd = false,
-                                enableDismissFromEndToStart = !isProjectSelectionMode,
-                                backgroundContent = {
-                                    if (isDismissing) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(horizontal = 16.dp, vertical = 6.dp)
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(Color(0xFFEF4444))
-                                                .padding(horizontal = 16.dp),
-                                            contentAlignment = Alignment.CenterEnd
-                                        ) {
-                                            Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White)
-                                        }
-                                    }
-                                },
-                                content = {
-                                    val targetProj = projectTaskBooks.find { (it.id ?: 0) == (task.projectId ?: task.bookId) }
-                                    ProjectTaskRow(
-                                        task = task,
-                                        projectName = targetProj?.name ?: "Project",
-                                        projectColorHex = targetProj?.id?.let { ProjectPreferences.getColorHex(it) } ?: "#2563EB",
-                                        isSelectionMode = isProjectSelectionMode,
-                                        isSelected = isSelected,
-                                        onToggleSelect = {
-                                            if (task.id != null) {
-                                                if (isSelected) selectedProjectTaskIds.remove(task.id) else selectedProjectTaskIds.add(task.id)
-                                            }
-                                        },
-                                        onLongClick = {
-                                            if (task.id != null && !isProjectSelectionMode) {
-                                                selectedProjectTaskIds.add(task.id)
-                                            }
-                                        },
-                                        onToggle = { viewModel.toggleTaskCompletion(context, task) },
-                                        onClick = {
-                                            if (isProjectSelectionMode) {
-                                                if (task.id != null) {
-                                                    if (isSelected) selectedProjectTaskIds.remove(task.id) else selectedProjectTaskIds.add(task.id)
-                                                }
-                                            } else {
-                                                onEditTask(task)
-                                            }
-                                        },
-                                        onRepeatToggle = { mode -> viewModel.toggleTaskRepeat(task, mode) },
-                                        onUndoRepeat = {
-                                            viewModel.undoRepeatTask(context, task)
-                                            Toast.makeText(context, "Repeat undone. Task restored to today.", Toast.LENGTH_SHORT).show()
-                                        },
-                                        onStatusChange = { newStatus -> viewModel.updateTaskStatus(task, newStatus) },
-                                        onCommentChange = { newComment -> viewModel.updateTaskComment(task, newComment) },
-                                        onPriorityChange = { newPriority -> viewModel.updateTaskPriority(task, newPriority) },
-                                        onDelete = { viewModel.deleteTask(task, context) }
+                    listOf(
+                        "All" to Icons.Outlined.SelectAll,
+                        "Urgent" to Icons.Filled.LocalFireDepartment,
+                        "Due Soon" to Icons.Outlined.Timer,
+                        "Working" to Icons.Filled.Bolt,
+                        "Starred" to Icons.Filled.Star
+                    ).forEach { (tag, icon) ->
+                        item {
+                            val isSelected = quickFilterTag == tag
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { quickFilterTag = tag },
+                                label = { Text(tag, style = MaterialTheme.typography.labelSmall) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
                             )
                         }
-                        is ProjectFeedItem.Note -> {
-                            val note = item.note
+                    }
+                }
+            }
+        }
+
+        // -------------------------------------------------------------
+        // 5. Main Content Area by View Mode
+        // -------------------------------------------------------------
+        when (projectViewMode) {
+            "Workflow" -> {
+                // Kanban Stages: Pending -> Working -> Completed
+                val pendingTasks = displayedTasks.filter { !it.isCompleted && (it.status == null || it.status == "Pending") }
+                val workingTasks = displayedTasks.filter { !it.isCompleted && (it.status == "Working" || it.status == "In Progress") }
+                val completedTasks = displayedTasks.filter { it.isCompleted || it.status == "Completed" || it.status == "Full Complete" }
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 96.dp, top = 8.dp)
+                ) {
+                    // Stage 1: Pending / To-Do
+                    item {
+                        WorkflowStageHeader(
+                            title = "To Do / Pending",
+                            count = pendingTasks.size,
+                            color = Color(0xFFF59E0B),
+                            icon = Icons.Outlined.RadioButtonUnchecked
+                        )
+                    }
+                    if (pendingTasks.isEmpty()) {
+                        item {
+                            EmptyStagePlaceholder("No pending tasks. You're all caught up!")
+                        }
+                    } else {
+                        items(pendingTasks, key = { "pending_${it.id}" }) { task ->
+                            ProjectTaskCardWrapper(
+                                task = task,
+                                projectTaskBooks = projectTaskBooks,
+                                isSelectionMode = isProjectSelectionMode,
+                                isSelected = selectedProjectTaskIds.contains(task.id),
+                                onToggleSelect = {
+                                    task.id?.let { if (selectedProjectTaskIds.contains(it)) selectedProjectTaskIds.remove(it) else selectedProjectTaskIds.add(it) }
+                                },
+                                onLongClick = { task.id?.let { if (!isProjectSelectionMode) selectedProjectTaskIds.add(it) } },
+                                onEditTask = onEditTask,
+                                viewModel = viewModel
+                            )
+                        }
+                    }
+
+                    // Stage 2: In Progress / Working
+                    item {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        WorkflowStageHeader(
+                            title = "In Progress / Working",
+                            count = workingTasks.size,
+                            color = Color(0xFF2563EB),
+                            icon = Icons.Filled.Bolt
+                        )
+                    }
+                    if (workingTasks.isEmpty()) {
+                        item {
+                            EmptyStagePlaceholder("No tasks currently in progress. Tap 'Start' on any pending task to begin.")
+                        }
+                    } else {
+                        items(workingTasks, key = { "working_${it.id}" }) { task ->
+                            ProjectTaskCardWrapper(
+                                task = task,
+                                projectTaskBooks = projectTaskBooks,
+                                isSelectionMode = isProjectSelectionMode,
+                                isSelected = selectedProjectTaskIds.contains(task.id),
+                                onToggleSelect = {
+                                    task.id?.let { if (selectedProjectTaskIds.contains(it)) selectedProjectTaskIds.remove(it) else selectedProjectTaskIds.add(it) }
+                                },
+                                onLongClick = { task.id?.let { if (!isProjectSelectionMode) selectedProjectTaskIds.add(it) } },
+                                onEditTask = onEditTask,
+                                viewModel = viewModel
+                            )
+                        }
+                    }
+
+                    // Stage 3: Completed / Done
+                    item {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        WorkflowStageHeader(
+                            title = "Completed / Done",
+                            count = completedTasks.size,
+                            color = Color(0xFF10B981),
+                            icon = Icons.Filled.CheckCircle
+                        )
+                    }
+                    if (completedTasks.isEmpty()) {
+                        item {
+                            EmptyStagePlaceholder("No tasks completed yet. Keep moving forward!")
+                        }
+                    } else {
+                        items(completedTasks, key = { "completed_${it.id}" }) { task ->
+                            ProjectTaskCardWrapper(
+                                task = task,
+                                projectTaskBooks = projectTaskBooks,
+                                isSelectionMode = isProjectSelectionMode,
+                                isSelected = selectedProjectTaskIds.contains(task.id),
+                                onToggleSelect = {
+                                    task.id?.let { if (selectedProjectTaskIds.contains(it)) selectedProjectTaskIds.remove(it) else selectedProjectTaskIds.add(it) }
+                                },
+                                onLongClick = { task.id?.let { if (!isProjectSelectionMode) selectedProjectTaskIds.add(it) } },
+                                onEditTask = onEditTask,
+                                viewModel = viewModel
+                            )
+                        }
+                    }
+                }
+            }
+            "Notes" -> {
+                // Notes & Specifications View
+                if (filteredNotes.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Outlined.Description,
+                                contentDescription = null,
+                                modifier = Modifier.size(64.dp),
+                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = "No project notes yet",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Keep track of design docs, meeting notes, and task checklists for your project.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Button(
+                                onClick = onAddNote,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Create First Note")
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 96.dp, top = 8.dp)
+                    ) {
+                        items(filteredNotes, key = { "note_${it.id}" }) { note ->
                             val targetProj = projectTaskBooks.find { (it.id ?: 0) == note.projectId }
+                            val attachedIds = note.attachedTaskIds.split(",").mapNotNull { it.trim().toIntOrNull() }
+                            val attached = allProjectTasks.filter { attachedIds.contains(it.id) }
 
                             ProjectNoteCard(
                                 note = note,
                                 projectName = targetProj?.name ?: "Project #${note.projectId}",
                                 projectColorHex = targetProj?.id?.let { ProjectPreferences.getColorHex(it) } ?: "#2563EB",
-                                attachedTasks = item.attachedTasks,
+                                attachedTasks = attached,
                                 onToggleTask = { task -> viewModel.toggleTaskCompletion(context, task) },
                                 onEdit = { onEditNote(note) },
                                 onDelete = { viewModel.deleteProjectNote(note) },
@@ -690,35 +771,265 @@ fun ProjectTasksScreen(
                     }
                 }
             }
+            else -> {
+                // Unified Feed View (Tasks + Notes)
+                val feedItems: List<ProjectFeedItem> = remember(
+                    displayedTasks,
+                    filteredNotes,
+                    allProjectTasks,
+                    sortOrder
+                ) {
+                    val items = mutableListOf<ProjectFeedItem>()
+                    items.addAll(displayedTasks.map { ProjectFeedItem.Task(it) })
+                    items.addAll(filteredNotes.map { note ->
+                        val attachedIds = note.attachedTaskIds.split(",").mapNotNull { it.trim().toIntOrNull() }
+                        val attached = allProjectTasks.filter { attachedIds.contains(it.id) }
+                        ProjectFeedItem.Note(note, attached)
+                    })
+
+                    when (sortOrder) {
+                        SortOrder.PRIORITY_ASC -> {
+                            items.sortedWith { a, b ->
+                                if (a.isCompleted != b.isCompleted) return@sortedWith if (a.isCompleted) 1 else -1
+                                val pCompare = a.priorityLevel.level.compareTo(b.priorityLevel.level)
+                                if (pCompare != 0) return@sortedWith pCompare
+                                val aDue = (a as? ProjectFeedItem.Task)?.task?.dueDate
+                                val bDue = (b as? ProjectFeedItem.Task)?.task?.dueDate
+                                when {
+                                    aDue != null && bDue != null -> {
+                                        val aTime = aDue + ((a as ProjectFeedItem.Task).task.dueTime ?: 0L)
+                                        val bTime = bDue + ((b as ProjectFeedItem.Task).task.dueTime ?: 0L)
+                                        aTime.compareTo(bTime)
+                                    }
+                                    aDue != null && bDue == null -> -1
+                                    aDue == null && bDue != null -> 1
+                                    else -> b.sortTimestamp.compareTo(a.sortTimestamp)
+                                }
+                            }
+                        }
+                        SortOrder.DEADLINE_ASC -> {
+                            items.sortedWith { a, b ->
+                                if (a.isCompleted != b.isCompleted) return@sortedWith if (a.isCompleted) 1 else -1
+                                val aDue = (a as? ProjectFeedItem.Task)?.task?.dueDate
+                                val bDue = (b as? ProjectFeedItem.Task)?.task?.dueDate
+                                when {
+                                    aDue != null && bDue != null -> {
+                                        val aTime = aDue + ((a as ProjectFeedItem.Task).task.dueTime ?: 0L)
+                                        val bTime = bDue + ((b as ProjectFeedItem.Task).task.dueTime ?: 0L)
+                                        val tCompare = aTime.compareTo(bTime)
+                                        if (tCompare != 0) tCompare else a.priorityLevel.level.compareTo(b.priorityLevel.level)
+                                    }
+                                    aDue != null && bDue == null -> -1
+                                    aDue == null && bDue != null -> 1
+                                    else -> {
+                                        val tCompare = b.sortTimestamp.compareTo(a.sortTimestamp)
+                                        if (tCompare != 0) tCompare else a.priorityLevel.level.compareTo(b.priorityLevel.level)
+                                    }
+                                }
+                            }
+                        }
+                        SortOrder.DATE_CREATED_DESC -> {
+                            items.sortedWith { a, b ->
+                                if (a.isCompleted != b.isCompleted) return@sortedWith if (a.isCompleted) 1 else -1
+                                b.sortTimestamp.compareTo(a.sortTimestamp)
+                            }
+                        }
+                        SortOrder.TITLE_ASC -> {
+                            items.sortedWith { a, b ->
+                                if (a.isCompleted != b.isCompleted) return@sortedWith if (a.isCompleted) 1 else -1
+                                a.title.compareTo(b.title, ignoreCase = true)
+                            }
+                        }
+                        else -> {
+                            items.sortedWith { a, b ->
+                                if (a.isCompleted != b.isCompleted) return@sortedWith if (a.isCompleted) 1 else -1
+                                val pCompare = a.priorityLevel.level.compareTo(b.priorityLevel.level)
+                                if (pCompare != 0) pCompare else b.sortTimestamp.compareTo(a.sortTimestamp)
+                            }
+                        }
+                    }
+                }
+
+                if (feedItems.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Outlined.Assignment,
+                                contentDescription = null,
+                                modifier = Modifier.size(64.dp),
+                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = if (searchQuery.isNotBlank() || quickFilterTag != "All") {
+                                    "No items match your filter"
+                                } else {
+                                    "No project items yet"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Track milestones, deliverables, and team notes in one unified timeline.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = { onAddNewTask(selectedProjectId) },
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Add Task")
+                                }
+                                OutlinedButton(
+                                    onClick = onAddNote,
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(Icons.Filled.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Add Note")
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 96.dp, top = 8.dp)
+                    ) {
+                        items(feedItems, key = { it.key }) { item ->
+                            when (item) {
+                                is ProjectFeedItem.Task -> {
+                                    val task = item.task
+                                    ProjectTaskCardWrapper(
+                                        task = task,
+                                        projectTaskBooks = projectTaskBooks,
+                                        isSelectionMode = isProjectSelectionMode,
+                                        isSelected = selectedProjectTaskIds.contains(task.id),
+                                        onToggleSelect = {
+                                            task.id?.let { if (selectedProjectTaskIds.contains(it)) selectedProjectTaskIds.remove(it) else selectedProjectTaskIds.add(it) }
+                                        },
+                                        onLongClick = { task.id?.let { if (!isProjectSelectionMode) selectedProjectTaskIds.add(it) } },
+                                        onEditTask = onEditTask,
+                                        viewModel = viewModel
+                                    )
+                                }
+                                is ProjectFeedItem.Note -> {
+                                    val note = item.note
+                                    val targetProj = projectTaskBooks.find { (it.id ?: 0) == note.projectId }
+
+                                    ProjectNoteCard(
+                                        note = note,
+                                        projectName = targetProj?.name ?: "Project #${note.projectId}",
+                                        projectColorHex = targetProj?.id?.let { ProjectPreferences.getColorHex(it) } ?: "#2563EB",
+                                        attachedTasks = item.attachedTasks,
+                                        onToggleTask = { task -> viewModel.toggleTaskCompletion(context, task) },
+                                        onEdit = { onEditNote(note) },
+                                        onDelete = { viewModel.deleteProjectNote(note) },
+                                        onAddTaskDirect = { noteItem, title, priority ->
+                                            viewModel.addTaskDirectToNote(noteItem, title, priority)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
     // -------------------------------------------------------------
-    // Filter & Sort Bottom Sheet for Project Tasks
+    // Delete Multiple Tasks Dialog
+    // -------------------------------------------------------------
+    if (showProjectDeleteMultipleConfirm) {
+        AlertDialog(
+            onDismissRequest = { showProjectDeleteMultipleConfirm = false },
+            title = { Text("Delete ${selectedProjectTaskIds.size} Tasks?") },
+            text = { Text("Are you sure you want to permanently delete these ${selectedProjectTaskIds.size} selected tasks? This cannot be undone.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val tasksToDelete = projectTasks.filter { it.id in selectedProjectTaskIds }
+                        viewModel.deleteTasks(tasksToDelete, context)
+                        val count = tasksToDelete.size
+                        selectedProjectTaskIds.clear()
+                        showProjectDeleteMultipleConfirm = false
+                        Toast.makeText(context, "Deleted $count tasks", Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
+                ) {
+                    Text("Delete", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showProjectDeleteMultipleConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // -------------------------------------------------------------
+    // Create New Project Dialog
+    // -------------------------------------------------------------
+    if (showCreateProjectDialog) {
+        CreateProjectDialog(
+            onDismiss = { showCreateProjectDialog = false },
+            onCreate = { name, desc, colorHex, iconName ->
+                viewModel.addBookWithDetails(
+                    name = name,
+                    description = desc,
+                    colorHex = colorHex,
+                    iconName = iconName,
+                    context = context,
+                    userEmail = com.example.moderntodo.util.SettingsRepository.userEmailFlow.value,
+                    onCreated = { newBookId ->
+                        viewModel.selectProjectFilter(newBookId)
+                    }
+                )
+                showCreateProjectDialog = false
+                Toast.makeText(context, "Project '$name' created!", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // -------------------------------------------------------------
+    // Filter & Sort Bottom Sheet for Project Feed
     // -------------------------------------------------------------
     if (showFilterSheet) {
         ModalBottomSheet(onDismissRequest = { showFilterSheet = false }) {
             Column(
                 modifier = Modifier
-                    .padding(16.dp)
+                    .padding(20.dp)
                     .fillMaxWidth()
                     .navigationBarsPadding()
             ) {
                 Text(
-                    text = "Project Feed Filter & Sort",
+                    text = "Filter & Sort Projects",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Sort Order
-                Text("Sort By", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text("Sort By", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = sortOrder == SortOrder.PRIORITY_ASC,
                         onClick = { viewModel.updateProjectSortOrder(SortOrder.PRIORITY_ASC) },
-                        label = { Text("Priority & Time") }
+                        label = { Text("Priority") }
                     )
                     FilterChip(
                         selected = sortOrder == SortOrder.DEADLINE_ASC,
@@ -740,7 +1051,7 @@ fun ProjectTasksScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Status Filter
-                Text("Filter by Status", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text("Status", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("All", "Pending", "Working", "Completed").forEach { st ->
@@ -755,7 +1066,7 @@ fun ProjectTasksScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Priority Filter
-                Text("Filter by Priority", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text("Priority Level", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(
@@ -782,14 +1093,368 @@ fun ProjectTasksScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(32.dp))
+                Spacer(modifier = Modifier.height(28.dp))
             }
         }
     }
 }
 
 // -------------------------------------------------------------
-// Dedicated Project Task Card (Compact, Simple Size)
+// Project Hero Dashboard Composable
+// -------------------------------------------------------------
+@Composable
+fun ProjectHeroDashboard(
+    selectedProjectId: Int?,
+    projectName: String,
+    projectColor: Color,
+    projectIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    deadline: Long?,
+    totalTasks: Int,
+    pendingTasks: Int,
+    workingTasks: Int,
+    completedTasks: Int,
+    notesCount: Int,
+    progressPercentage: Float,
+    onAddTask: () -> Unit,
+    onAddNote: () -> Unit,
+    onOpenTemplates: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = projectColor.copy(alpha = 0.08f)
+        ),
+        border = BorderStroke(1.dp, projectColor.copy(alpha = 0.25f))
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            // Header Row: Icon, Title, Deadline & Progress Indicator
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = projectColor.copy(alpha = 0.2f),
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = projectIcon,
+                            contentDescription = null,
+                            tint = projectColor,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = projectName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (description.isNotBlank()) {
+                        Text(
+                            text = description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (deadline != null) {
+                        val format = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
+                        Text(
+                            text = "Due: ${format.format(Date(deadline))}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = projectColor,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                // Circular Progress Indicator
+                val progressPct = (progressPercentage * 100).toInt()
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(50.dp)) {
+                    CircularProgressIndicator(
+                        progress = { progressPercentage },
+                        modifier = Modifier.fillMaxSize(),
+                        strokeWidth = 4.5.dp,
+                        color = projectColor,
+                        trackColor = projectColor.copy(alpha = 0.2f)
+                    )
+                    Text(
+                        text = "$progressPct%",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = projectColor
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Metric Stat Pills
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                MetricStatPill(
+                    label = "Pending",
+                    count = pendingTasks,
+                    color = Color(0xFFF59E0B),
+                    modifier = Modifier.weight(1f)
+                )
+                MetricStatPill(
+                    label = "Working",
+                    count = workingTasks,
+                    color = Color(0xFF2563EB),
+                    modifier = Modifier.weight(1f)
+                )
+                MetricStatPill(
+                    label = "Done",
+                    count = completedTasks,
+                    color = Color(0xFF10B981),
+                    modifier = Modifier.weight(1f)
+                )
+                MetricStatPill(
+                    label = "Notes",
+                    count = notesCount,
+                    color = Color(0xFF8B5CF6),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Action Buttons Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onAddTask,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = projectColor),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Add Task", style = MaterialTheme.typography.labelMedium)
+                }
+
+                FilledTonalButton(
+                    onClick = onAddNote,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.EditNote, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Add Note", style = MaterialTheme.typography.labelMedium)
+                }
+
+                OutlinedButton(
+                    onClick = onOpenTemplates,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Templates", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MetricStatPill(
+    label: String,
+    count: Int,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = color.copy(alpha = 0.12f),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "$count",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = color
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.sp
+            )
+        }
+    }
+}
+
+// -------------------------------------------------------------
+// Workflow Stage Header
+// -------------------------------------------------------------
+@Composable
+fun WorkflowStageHeader(
+    title: String,
+    count: Int,
+    color: Color,
+    icon: androidx.compose.ui.graphics.vector.ImageVector
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = color.copy(alpha = 0.15f)
+        ) {
+            Text(
+                text = "$count",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = color,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun EmptyStagePlaceholder(message: String) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(14.dp)
+        )
+    }
+}
+
+// -------------------------------------------------------------
+// Project Task Card Wrapper with Swipe-to-Dismiss
+// -------------------------------------------------------------
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProjectTaskCardWrapper(
+    task: TaskEntity,
+    projectTaskBooks: List<TaskBookEntity>,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onToggleSelect: () -> Unit,
+    onLongClick: () -> Unit,
+    onEditTask: (TaskEntity) -> Unit,
+    viewModel: TaskViewModel
+) {
+    val context = LocalContext.current
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = {
+            if (it == SwipeToDismissBoxValue.EndToStart) {
+                viewModel.deleteTask(task, context)
+                true
+            } else false
+        }
+    )
+
+    val isDismissing = dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
+
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        enableDismissFromEndToStart = !isSelectionMode,
+        backgroundContent = {
+            if (isDismissing) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp, vertical = 3.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFFEF4444))
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White)
+                }
+            }
+        },
+        content = {
+            val targetProj = projectTaskBooks.find { (it.id ?: 0) == (task.projectId ?: task.bookId) }
+            ProjectTaskRow(
+                task = task,
+                projectName = targetProj?.name ?: "Project",
+                projectColorHex = targetProj?.id?.let { ProjectPreferences.getColorHex(it) } ?: "#2563EB",
+                isSelectionMode = isSelectionMode,
+                isSelected = isSelected,
+                onToggleSelect = onToggleSelect,
+                onLongClick = onLongClick,
+                onToggle = { viewModel.toggleTaskCompletion(context, task) },
+                onClick = {
+                    if (isSelectionMode) onToggleSelect() else onEditTask(task)
+                },
+                onRepeatToggle = { mode -> viewModel.toggleTaskRepeat(task, mode) },
+                onUndoRepeat = {
+                    viewModel.undoRepeatTask(context, task)
+                    Toast.makeText(context, "Repeat undone. Task restored.", Toast.LENGTH_SHORT).show()
+                },
+                onStatusChange = { newStatus -> viewModel.updateTaskStatus(task, newStatus) },
+                onCommentChange = { newComment -> viewModel.updateTaskComment(task, newComment) },
+                onPriorityChange = { newPriority -> viewModel.updateTaskPriority(task, newPriority) },
+                onDelete = { viewModel.deleteTask(task, context) }
+            )
+        }
+    )
+}
+
+// -------------------------------------------------------------
+// Dedicated Project Task Card (Modern Material 3 Card)
 // -------------------------------------------------------------
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -811,11 +1476,7 @@ fun ProjectTaskRow(
     onUndoRepeat: (() -> Unit)? = null
 ) {
     val pLevel = PriorityLevel.fromTask(task)
-    val projectColor = try {
-        Color(android.graphics.Color.parseColor(projectColorHex))
-    } catch (e: Exception) {
-        MaterialTheme.colorScheme.primary
-    }
+    val projectColor = parseProjectColor(projectColorHex, MaterialTheme.colorScheme.primary)
 
     var showPriorityMenu by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -824,9 +1485,9 @@ fun ProjectTaskRow(
     var showRepeatMenu by remember { mutableStateOf(false) }
 
     val cardBorder = if (isSelected) {
-        androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
     } else {
-        androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
     }
 
     val cardColor = if (isSelected) {
@@ -840,12 +1501,10 @@ fun ProjectTaskRow(
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 3.dp)
             .combinedClickable(
-                onClick = {
-                    if (isSelectionMode) onToggleSelect() else onClick()
-                },
+                onClick = { if (isSelectionMode) onToggleSelect() else onClick() },
                 onLongClick = onLongClick
             ),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = cardColor),
         border = cardBorder,
         elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 2.dp else 1.dp)
@@ -855,10 +1514,10 @@ fun ProjectTaskRow(
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
         ) {
-            // Priority Color Indicator Strip along the left edge
+            // Priority Accent Strip on left edge
             Box(
                 modifier = Modifier
-                    .width(4.dp)
+                    .width(4.5.dp)
                     .fillMaxHeight()
                     .background(pLevel.color)
             )
@@ -891,10 +1550,8 @@ fun ProjectTaskRow(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                // Center Column: Title & Sub-metadata
-                Column(
-                    modifier = Modifier.weight(1f)
-                ) {
+                // Center Column: Title, Sub-info & Stepper
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = task.title,
                         style = MaterialTheme.typography.bodyLarge,
@@ -905,18 +1562,18 @@ fun ProjectTaskRow(
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    // Live countdown timer showing hours, minutes, seconds remaining
+                    // Live countdown timer badge
                     val showCountdown by com.example.moderntodo.util.SettingsRepository.showTaskCountdownFlow.collectAsState()
                     if (showCountdown && !task.isCompleted && (task.dueTime != null || task.dueDate != null)) {
-                        Spacer(modifier = Modifier.height(3.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
                         LiveCountdownTimerBadge(task = task)
                     }
 
+                    // Metadata chips row
                     val hasSubInfo = task.description.isNotBlank() ||
                             task.dueDate != null ||
                             task.dueTime != null ||
                             !task.comments.isNullOrBlank() ||
-                            ((task.status ?: "Pending") != "Pending") ||
                             task.assignee.isNotBlank() ||
                             task.attachments.isNotBlank() ||
                             task.repeatMode != null ||
@@ -953,22 +1610,6 @@ fun ProjectTaskRow(
                                         text = format.format(Date(task.dueDate)),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-
-                            if ((task.status ?: "Pending") != "Pending") {
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f),
-                                    modifier = Modifier.clickable { showStatusMenu = true }
-                                ) {
-                                    Text(
-                                        text = task.status ?: "Pending",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                     )
                                 }
                             }
@@ -1074,7 +1715,7 @@ fun ProjectTaskRow(
                                         HorizontalDivider()
                                     }
                                     DropdownMenuItem(
-                                        text = { Text("Repeat: OFF", color = if (!isRepeating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) },
+                                        text = { Text("Repeat: OFF") },
                                         leadingIcon = { Icon(Icons.Outlined.Close, null, tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp)) },
                                         onClick = {
                                             onRepeatToggle("None")
@@ -1107,36 +1748,6 @@ fun ProjectTaskRow(
                                 }
                             }
 
-                            val isRepeatClone = task.syncId?.startsWith("repeat_from_") == true
-                            if (isRepeatClone && onUndoRepeat != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                                    border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                                    modifier = Modifier.clickable { onUndoRepeat() }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Refresh,
-                                            contentDescription = "Undo Repeat",
-                                            modifier = Modifier.size(11.dp),
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = "Undo Repeat",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 10.sp
-                                        )
-                                    }
-                                }
-                            }
-
                             if (task.hasAlarm) {
                                 Icon(
                                     imageVector = Icons.Filled.Alarm,
@@ -1144,6 +1755,105 @@ fun ProjectTaskRow(
                                     modifier = Modifier.size(12.dp),
                                     tint = MaterialTheme.colorScheme.error
                                 )
+                            }
+                        }
+                    }
+
+                    // Stepper / Workflow Status Transition Row
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        // Current status badge
+                        val currentStatus = task.status ?: if (task.isCompleted) "Completed" else "Pending"
+                        val (statusColor, statusBg) = when (currentStatus) {
+                            "Working", "In Progress" -> Color(0xFF2563EB) to Color(0xFF2563EB).copy(alpha = 0.15f)
+                            "Completed", "Full Complete" -> Color(0xFF10B981) to Color(0xFF10B981).copy(alpha = 0.15f)
+                            else -> Color(0xFFF59E0B) to Color(0xFFF59E0B).copy(alpha = 0.15f)
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = statusBg,
+                            modifier = Modifier.clickable { showStatusMenu = true }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(statusColor)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = currentStatus,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = statusColor,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+
+                        // 1-Tap Quick Transition Button
+                        when {
+                            task.isCompleted || currentStatus == "Completed" || currentStatus == "Full Complete" -> {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.clickable {
+                                        onStatusChange("Pending")
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(10.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text("Reopen", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                            currentStatus == "Working" || currentStatus == "In Progress" -> {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xFF10B981).copy(alpha = 0.15f),
+                                    modifier = Modifier.clickable {
+                                        onStatusChange("Completed")
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(10.dp), tint = Color(0xFF10B981))
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text("Complete", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = Color(0xFF10B981), fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            else -> {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xFF2563EB).copy(alpha = 0.15f),
+                                    modifier = Modifier.clickable {
+                                        onStatusChange("Working")
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(10.dp), tint = Color(0xFF2563EB))
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text("Start Working", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = Color(0xFF2563EB), fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1257,14 +1967,14 @@ fun ProjectTaskRow(
         }
     }
 
-    // Status menu dialog/dropdown
+    // Status menu dialog
     if (showStatusMenu) {
         AlertDialog(
             onDismissRequest = { showStatusMenu = false },
             title = { Text("Update Task Status") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Pending", "Working", "Partially Complete", "Full Complete").forEach { st ->
+                    listOf("Pending", "Working", "Completed").forEach { st ->
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = if ((task.status ?: "Pending") == st) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -1356,12 +2066,7 @@ fun ProjectNoteCard(
     onDelete: () -> Unit,
     onAddTaskDirect: (ProjectNoteEntity, String, Int) -> Unit = { _, _, _ -> }
 ) {
-    val projectColor = try {
-        Color(android.graphics.Color.parseColor(projectColorHex))
-    } catch (e: Exception) {
-        MaterialTheme.colorScheme.primary
-    }
-
+    val projectColor = parseProjectColor(projectColorHex, MaterialTheme.colorScheme.primary)
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val highestAttachedPriority = attachedTasks.minOfOrNull { PriorityLevel.fromTask(it).level }
@@ -1371,6 +2076,7 @@ fun ProjectNoteCard(
         onClick = onEdit,
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp)
@@ -1383,7 +2089,7 @@ fun ProjectNoteCard(
             // Note & Priority Left Accent Strip
             Box(
                 modifier = Modifier
-                    .width(4.dp)
+                    .width(4.5.dp)
                     .fillMaxHeight()
                     .background(if (attachedTasks.isNotEmpty()) pLevel.color else projectColor)
             )
@@ -1414,7 +2120,7 @@ fun ProjectNoteCard(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(8.dp)
+                                        .size(7.dp)
                                         .clip(CircleShape)
                                         .background(projectColor)
                                 )
@@ -1447,7 +2153,7 @@ fun ProjectNoteCard(
                                 )
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Text(
-                                    text = "Note",
+                                    text = "Doc",
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold
@@ -1493,209 +2199,211 @@ fun ProjectNoteCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-            // Note Title
-            Text(
-                text = note.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            // Formatted Date
-            val dateStr = SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault()).format(Date(note.updatedAt))
-            Text(
-                text = "Updated $dateStr",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            // Note Content
-            if (note.content.isNotBlank()) {
-                Spacer(modifier = Modifier.height(8.dp))
+                // Note Title
                 Text(
-                    text = note.content,
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = note.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                // Formatted Date
+                val dateStr = SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault()).format(Date(note.updatedAt))
+                Text(
+                    text = "Updated $dateStr",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
 
-            // Project Note Tasks Section (Interactive Checklist & Direct Add!)
-            Spacer(modifier = Modifier.height(12.dp))
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    val completedCount = attachedTasks.count { it.isCompleted }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Outlined.Checklist,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Tasks for this Note",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        if (attachedTasks.isNotEmpty()) {
-                            Text(
-                                text = "$completedCount / ${attachedTasks.size} done",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (completedCount == attachedTasks.size) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                // Note Content Excerpt
+                if (note.content.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = note.content,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
-                    if (attachedTasks.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        attachedTasks.forEach { task ->
-                            val pLevel = PriorityLevel.fromTask(task)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 2.dp)
-                            ) {
-                                Checkbox(
-                                    checked = task.isCompleted,
-                                    onCheckedChange = { onToggleTask(task) },
-                                    modifier = Modifier.size(32.dp)
+                // Project Note Tasks Section (Interactive Checklist & Direct Add)
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        val completedCount = attachedTasks.count { it.isCompleted }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Checklist,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = task.title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
-                                    color = if (task.isCompleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = "Action Items for this Note",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = pLevel.color.copy(alpha = 0.15f)
+                            }
+                            if (attachedTasks.isNotEmpty()) {
+                                Text(
+                                    text = "$completedCount / ${attachedTasks.size} done",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (completedCount == attachedTasks.size) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (attachedTasks.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            attachedTasks.forEach { task ->
+                                val taskPLevel = PriorityLevel.fromTask(task)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp)
                                 ) {
-                                    Text(
-                                        text = pLevel.code,
-                                        color = pLevel.color,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                    Checkbox(
+                                        checked = task.isCompleted,
+                                        onCheckedChange = { onToggleTask(task) },
+                                        modifier = Modifier.size(28.dp)
                                     )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = task.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                                        color = if (task.isCompleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = taskPLevel.color.copy(alpha = 0.15f)
+                                    ) {
+                                        Text(
+                                            text = taskPLevel.code,
+                                            color = taskPLevel.color,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
 
-                    // Inline Task Creation directly into this Note
-                    var newDirectTaskTitle by remember { mutableStateOf("") }
-                    var newDirectPriority by remember { mutableStateOf(PriorityLevel.HIGH) }
-                    var showDirectPriorityDropdown by remember { mutableStateOf(false) }
+                        // Inline Task Creation directly into this Note
+                        var newDirectTaskTitle by remember { mutableStateOf("") }
+                        var newDirectPriority by remember { mutableStateOf(PriorityLevel.HIGH) }
+                        var showDirectPriorityDropdown by remember { mutableStateOf(false) }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = newDirectTaskTitle,
-                            onValueChange = { newDirectTaskTitle = it },
-                            placeholder = { Text("Add task direct to note...", style = MaterialTheme.typography.bodySmall) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            textStyle = MaterialTheme.typography.bodyMedium,
-                            shape = RoundedCornerShape(10.dp),
-                            trailingIcon = {
-                                Box {
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = newDirectPriority.color.copy(alpha = 0.15f),
-                                        modifier = Modifier
-                                            .clickable { showDirectPriorityDropdown = true }
-                                            .padding(end = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = newDirectPriority.code,
-                                            color = newDirectPriority.color,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                        )
-                                    }
-
-                                    DropdownMenu(
-                                        expanded = showDirectPriorityDropdown,
-                                        onDismissRequest = { showDirectPriorityDropdown = false }
-                                    ) {
-                                        PriorityLevel.values().forEach { levelOption ->
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(10.dp)
-                                                                .clip(CircleShape)
-                                                                .background(levelOption.color)
-                                                        )
-                                                        Spacer(modifier = Modifier.width(6.dp))
-                                                        Text("${levelOption.code} • ${levelOption.label}")
-                                                    }
-                                                },
-                                                onClick = {
-                                                    newDirectPriority = levelOption
-                                                    showDirectPriorityDropdown = false
-                                                }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = newDirectTaskTitle,
+                                onValueChange = { newDirectTaskTitle = it },
+                                placeholder = { Text("Add task direct to note...", style = MaterialTheme.typography.bodySmall) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                textStyle = MaterialTheme.typography.bodyMedium,
+                                shape = RoundedCornerShape(10.dp),
+                                trailingIcon = {
+                                    Box {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = newDirectPriority.color.copy(alpha = 0.15f),
+                                            modifier = Modifier
+                                                .clickable { showDirectPriorityDropdown = true }
+                                                .padding(end = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = newDirectPriority.code,
+                                                color = newDirectPriority.color,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                                             )
+                                        }
+
+                                        DropdownMenu(
+                                            expanded = showDirectPriorityDropdown,
+                                            onDismissRequest = { showDirectPriorityDropdown = false }
+                                        ) {
+                                            PriorityLevel.values().forEach { levelOption ->
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(10.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(levelOption.color)
+                                                            )
+                                                            Spacer(modifier = Modifier.width(6.dp))
+                                                            Text("${levelOption.code} • ${levelOption.label}")
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        newDirectPriority = levelOption
+                                                        showDirectPriorityDropdown = false
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        )
-
-                        Spacer(modifier = Modifier.width(6.dp))
-
-                        IconButton(
-                            onClick = {
-                                if (newDirectTaskTitle.isNotBlank()) {
-                                    onAddTaskDirect(note, newDirectTaskTitle.trim(), newDirectPriority.level)
-                                    newDirectTaskTitle = ""
-                                }
-                            },
-                            enabled = newDirectTaskTitle.isNotBlank(),
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (newDirectTaskTitle.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-                        ) {
-                            Icon(
-                                Icons.Filled.Add,
-                                contentDescription = "Add Task to Note",
-                                tint = if (newDirectTaskTitle.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                modifier = Modifier.size(20.dp)
                             )
+
+                            Spacer(modifier = Modifier.width(6.dp))
+
+                            IconButton(
+                                onClick = {
+                                    if (newDirectTaskTitle.isNotBlank()) {
+                                        onAddTaskDirect(note, newDirectTaskTitle.trim(), newDirectPriority.level)
+                                        newDirectTaskTitle = ""
+                                    }
+                                },
+                                enabled = newDirectTaskTitle.isNotBlank(),
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (newDirectTaskTitle.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Add,
+                                    contentDescription = "Add Task to Note",
+                                    tint = if (newDirectTaskTitle.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
-}
 
     if (showDeleteConfirm) {
         AlertDialog(
@@ -1718,4 +2426,114 @@ fun ProjectNoteCard(
             }
         )
     }
+}
+
+// -------------------------------------------------------------
+// Create New Project Dialog Composable
+// -------------------------------------------------------------
+@Composable
+fun CreateProjectDialog(
+    onDismiss: () -> Unit,
+    onCreate: (name: String, desc: String, colorHex: String, iconName: String) -> Unit
+) {
+    var projectName by remember { mutableStateOf("") }
+    var projectDesc by remember { mutableStateOf("") }
+    var selectedColor by remember { mutableStateOf(ProjectPreferences.COLOR_PALETTE[0]) }
+    var selectedIcon by remember { mutableStateOf(ProjectPreferences.ICONS[0]) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Create New Project", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = projectName,
+                    onValueChange = { projectName = it },
+                    label = { Text("Project Name *") },
+                    placeholder = { Text("e.g. Mobile App v2") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = projectDesc,
+                    onValueChange = { projectDesc = it },
+                    label = { Text("Description / Goal") },
+                    placeholder = { Text("Brief scope or purpose") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2
+                )
+
+                // Color Picker Swatches
+                Text("Theme Color", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(ProjectPreferences.COLOR_PALETTE) { hex ->
+                        val color = parseProjectColor(hex, MaterialTheme.colorScheme.primary)
+                        val isSelected = selectedColor == hex
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(color)
+                                .clickable { selectedColor = hex },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSelected) {
+                                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+
+                // Icon Picker Swatches
+                Text("Project Icon", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(ProjectPreferences.ICONS) { iconName ->
+                        val icon = getIconForName(iconName)
+                        val isSelected = selectedIcon == iconName
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clickable { selectedIcon = iconName }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = iconName,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (projectName.isNotBlank()) {
+                        onCreate(projectName.trim(), projectDesc.trim(), selectedColor, selectedIcon)
+                    }
+                },
+                enabled = projectName.isNotBlank()
+            ) {
+                Text("Create Project")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }

@@ -836,7 +836,7 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
 
     fun updateTaskStatus(task: TaskEntity, newStatus: String) {
         viewModelScope.launch {
-            val isCompleted = newStatus == "Full Complete"
+            val isCompleted = newStatus == "Full Complete" || newStatus == "Completed"
             repository.updateTask(task.copy(status = newStatus, isCompleted = isCompleted))
             com.example.moderntodo.data.remote.SharedBookRealtimeCoordinator.notifyLocalMutation(
                 com.example.moderntodo.ModernToDoApp.instance,
