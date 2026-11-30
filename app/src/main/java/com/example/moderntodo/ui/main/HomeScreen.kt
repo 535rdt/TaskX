@@ -651,8 +651,6 @@ fun HomeScreen(
                                     val completedCount = remember(allTasks, pendingTasks, currentBookId) {
                                         allTasks.count { it.bookId == currentBookId && it.isCompleted }
                                     }
-                                    val totalCount = pendingTasks.size + completedCount
-                                    val progressPercent = if (totalCount > 0) (completedCount * 100) / totalCount else 100
 
                                     Column(
                                         modifier = Modifier
@@ -702,112 +700,7 @@ fun HomeScreen(
                                             }
                                         }
 
-                                        // Productivity Summary Hero Card (like LOSE EXP KPI Card!)
-                                        Card(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                                            shape = RoundedCornerShape(20.dp),
-                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                                        ) {
-                                            Column(modifier = Modifier.padding(18.dp)) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Column {
-                                                        Text(
-                                                            text = "Today's Progress",
-                                                            style = MaterialTheme.typography.titleMedium,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = MaterialTheme.colorScheme.onSurface
-                                                        )
-                                                        Text(
-                                                            text = "$completedCount of $totalCount tasks completed",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
 
-                                                    // Badge %
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(12.dp))
-                                                            .background(MaterialTheme.colorScheme.primaryContainer)
-                                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = "$progressPercent%",
-                                                            style = MaterialTheme.typography.labelLarge,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = MaterialTheme.colorScheme.primary
-                                                        )
-                                                    }
-                                                }
-
-                                                Spacer(Modifier.height(12.dp))
-
-                                                // Progress Bar
-                                                LinearProgressIndicator(
-                                                    progress = { if (totalCount > 0) completedCount.toFloat() / totalCount.toFloat() else 1f },
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(8.dp)
-                                                        .clip(RoundedCornerShape(4.dp)),
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
-                                                )
-
-                                                Spacer(Modifier.height(14.dp))
-
-                                                // Quick KPI Badges
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFF59E0B)))
-                                                        Spacer(Modifier.width(6.dp))
-                                                        Text(
-                                                            text = "${pendingTasks.size} Pending",
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            fontWeight = FontWeight.Medium,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
-
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(8.dp))
-                                                            .clickable { onNavigateToCompleted() }
-                                                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                                                    ) {
-                                                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF10B981)))
-                                                        Spacer(Modifier.width(6.dp))
-                                                        Text(
-                                                            text = "$completedCount Done →",
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = Color(0xFF10B981)
-                                                        )
-                                                    }
-
-                                                    Text(
-                                                        text = "Analytics →",
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.clickable { onNavigateToAnalytics() }
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        Spacer(Modifier.height(4.dp))
 
                                         // Prominent Tasks & Completed Action Row
                                         Row(
