@@ -19,3 +19,4 @@ app/build
 HomeScreen_original.kt
 
 *.apk
+!TaskX-v1.4.apk

@@ -5,6 +5,8 @@
 
 A modern, offline-first Android task management and project organizer built with **Jetpack Compose**, **Material 3**, **Room Database**, and **Supabase Realtime Sync**.
 
+📥 **Direct APK Download**: [Download TaskX-v1.4.apk (Release)](https://github.com/535rdt/TaskX/releases/download/v1.4.0/TaskX-v1.4.apk) · [View in Repository](./TaskX-v1.4.apk) · [All Releases](https://github.com/535rdt/TaskX/releases)
+
 ---
 
 ## ✨ Features
@@ -42,14 +44,24 @@ A modern, offline-first Android task management and project organizer built with
 ### Building and Running
 1. Clone the repository:
    ```bash
-   git clone <REPO_URL>
-   cd ModernToDo
+   git clone https://github.com/535rdt/TaskX.git
+   cd TaskX
    ```
 2. Open the project in Android Studio.
 3. Sync Gradle and run on an Android device or emulator:
    ```bash
    ./gradlew assembleDebug
    ```
+
+---
+
+## 📦 Download & Installation
+
+1. Download the latest APK:
+   - 👉 **[Download TaskX-v1.4.apk (GitHub Release)](https://github.com/535rdt/TaskX/releases/download/v1.4.0/TaskX-v1.4.apk)**
+   - 📄 **[TaskX-v1.4.apk (Repository File)](https://github.com/535rdt/TaskX/blob/main/TaskX-v1.4.apk)**
+   - 🏷️ **[Release v1.4.0 Notes](https://github.com/535rdt/TaskX/releases/tag/v1.4.0)**
+2. Open the downloaded `.apk` on your Android device and allow **Install from Unknown Sources** if prompted.
 
 ---
 
