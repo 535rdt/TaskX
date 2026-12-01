@@ -31,7 +31,7 @@ object SettingsRepository {
     private val _defaultAlarmEnabledFlow = MutableStateFlow(true)
     val defaultAlarmEnabledFlow: StateFlow<Boolean> = _defaultAlarmEnabledFlow
 
-    private val _showUpcomingThreeDaysFlow = MutableStateFlow(true)
+    private val _showUpcomingThreeDaysFlow = MutableStateFlow(false)
     val showUpcomingThreeDaysFlow: StateFlow<Boolean> = _showUpcomingThreeDaysFlow
 
     private val _showCompletedSectionFlow = MutableStateFlow(true)
@@ -123,8 +123,8 @@ object SettingsRepository {
         _defaultRingtoneUriFlow.value = prefs.getString("default_ringtone_uri", null)
         _defaultAlarmRingtoneUriFlow.value = prefs.getString("default_alarm_ringtone_uri", null)
         _defaultAlarmEnabledFlow.value = prefs.getBoolean("default_alarm_enabled", true)
-        // Default is true: Upcoming tasks are visible in your active list
-        _showUpcomingThreeDaysFlow.value = prefs.getBoolean("show_repeat_tasks_early", true)
+        // Default is false: Repeat tasks ONLY show when their due date arrives (today or overdue)
+        _showUpcomingThreeDaysFlow.value = prefs.getBoolean("show_repeat_tasks_early", false)
         _showCompletedSectionFlow.value = prefs.getBoolean("show_completed_section", true)
         _showTaskCountdownFlow.value = prefs.getBoolean("show_task_countdown", true)
         _accessTokenFlow.value = prefs.getString("access_token", null)

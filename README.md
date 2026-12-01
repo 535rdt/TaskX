@@ -1,11 +1,11 @@
 # TaskX (ModernToDo) 📱
 
-[![Latest Release](https://img.shields.io/badge/Release-v1.5.0-blue.svg)](https://github.com/535rdt/TaskX/releases/tag/v1.5.0)
-[![Download APK](https://img.shields.io/badge/Download-TaskX--v1.5.apk-success.svg?logo=android)](https://github.com/535rdt/TaskX/releases/download/v1.5.0/TaskX-v1.5.apk)
+[![Latest Release](https://img.shields.io/badge/Release-v1.5.1-blue.svg)](https://github.com/535rdt/TaskX/releases/tag/v1.5.1)
+[![Download APK](https://img.shields.io/badge/Download-TaskX--v1.5.1.apk-success.svg?logo=android)](https://github.com/535rdt/TaskX/releases/download/v1.5.1/TaskX-v1.5.1.apk)
 
 A modern, offline-first Android task management and project organizer built with **Jetpack Compose**, **Material 3**, **Room Database**, and **Supabase Realtime Sync**.
 
-📥 **Direct APK Download**: [Download TaskX-v1.5.apk (Release)](https://github.com/535rdt/TaskX/releases/download/v1.5.0/TaskX-v1.5.apk) · [View in Repository](./TaskX-v1.5.apk) · [All Releases](https://github.com/535rdt/TaskX/releases)
+📥 **Direct APK Download**: [Download TaskX-v1.5.1.apk (Release)](https://github.com/535rdt/TaskX/releases/download/v1.5.1/TaskX-v1.5.1.apk) · [View in Repository](./TaskX-v1.5.1.apk) · [All Releases](https://github.com/535rdt/TaskX/releases)
 
 ---
 
@@ -58,9 +58,9 @@ A modern, offline-first Android task management and project organizer built with
 ## 📦 Download & Installation
 
 1. Download the latest APK:
-   - 👉 **[Download TaskX-v1.5.apk (GitHub Release)](https://github.com/535rdt/TaskX/releases/download/v1.5.0/TaskX-v1.5.apk)**
-   - 📄 **[TaskX-v1.5.apk (Repository File)](https://github.com/535rdt/TaskX/blob/main/TaskX-v1.5.apk)**
-   - 🏷️ **[Release v1.5.0 Notes](https://github.com/535rdt/TaskX/releases/tag/v1.5.0)**
+   - 👉 **[Download TaskX-v1.5.1.apk (GitHub Release)](https://github.com/535rdt/TaskX/releases/download/v1.5.1/TaskX-v1.5.1.apk)**
+   - 📄 **[TaskX-v1.5.1.apk (Repository File)](https://github.com/535rdt/TaskX/blob/main/TaskX-v1.5.1.apk)**
+   - 🏷️ **[Release v1.5.1 Notes](https://github.com/535rdt/TaskX/releases/tag/v1.5.1)**
 2. Open the downloaded `.apk` on your Android device and allow **Install from Unknown Sources** if prompted.
 
 ---

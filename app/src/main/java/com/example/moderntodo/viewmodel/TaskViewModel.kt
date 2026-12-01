@@ -173,7 +173,7 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
     private val _filterType = MutableStateFlow(TaskTypeFilter.ALL)
     val filterType = _filterType.asStateFlow()
 
-    private val _showAllUpcoming = MutableStateFlow(true)
+    private val _showAllUpcoming = MutableStateFlow(false)
     val showAllUpcoming = _showAllUpcoming.asStateFlow()
 
     val activeFilterCount: StateFlow<Int> = combine(
@@ -246,39 +246,15 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
         var filtered = tasks.filter { !it.isProjectTask }
 
         // Normal task section:
-        // - Single time tasks: always shown. Never hidden.
-        // - Tasks with a due date or time (dueDate != null || dueTime != null): ALWAYS SHOWN!
-        //   A task with an explicit due date should never hide from the user's task list.
-        // - Only recurring tasks scheduled far in advance (>3 days) without an immediate due date can be collapsed.
-        if (!showUpcoming && criteria.query.isBlank()) {
-            val threeDaysAhead = Calendar.getInstance().apply {
-                add(Calendar.DAY_OF_YEAR, 3)
-                set(Calendar.HOUR_OF_DAY, 23)
-                set(Calendar.MINUTE, 59)
-                set(Calendar.SECOND, 59)
-                set(Calendar.MILLISECOND, 999)
-            }.timeInMillis
-
-            filtered = filtered.filter { task ->
-                val isRecurring = !task.repeatMode.isNullOrBlank() && task.repeatMode != "None" && task.repeatMode != "Off"
-                if (!isRecurring) {
-                    // Single time task: NOT applicable to hide rule. Always show!
-                    true
-                } else if (task.dueDate != null || task.dueTime != null) {
-                    // Due date task: NEVER hide! Always show tasks that have a scheduled due date.
-                    true
-                } else {
-                    // Recurring task with only repeatStarts: show if within 3 days ahead or not set
-                    val due = task.repeatStarts
-                    if (due == null) {
-                        true
-                    } else if (showThreeDaysEarly) {
-                        due <= threeDaysAhead
-                    } else {
-                        true
-                    }
-                }
-            }
+        // - Non-repeat tasks always show until completed.
+        // - Repeat tasks only show when their due date arrives (today or overdue),
+        //   or within 3 days if "Show Repeat Tasks 3 Days Early" is enabled.
+        if (!showUpcoming && criteria.query.isBlank() &&
+            criteria.dateFilter != TaskDateFilter.TOMORROW &&
+            criteria.dateFilter != TaskDateFilter.THIS_WEEK
+        ) {
+            val nowMs = System.currentTimeMillis()
+            filtered = filtered.filter { isTaskVisibleByDueRule(it, showThreeDaysEarly, nowMs) }
         }
 
         if (criteria.query.isNotBlank()) {
@@ -350,7 +326,7 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
         // Type Filter (Recurring, Single, With Notes, With Subtasks)
         if (criteria.typeFilter != TaskTypeFilter.ALL) {
             filtered = filtered.filter { task ->
-                val isRecurring = !task.repeatMode.isNullOrBlank() && task.repeatMode != "None" && task.repeatMode != "Off"
+                val isRecurring = isRecurringTask(task)
                 when (criteria.typeFilter) {
                     TaskTypeFilter.ALL -> true
                     TaskTypeFilter.RECURRING -> isRecurring
@@ -379,25 +355,8 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
         if (showUpcoming) {
             0
         } else {
-            val threeDaysAhead = Calendar.getInstance().apply {
-                add(Calendar.DAY_OF_YEAR, 3)
-                set(Calendar.HOUR_OF_DAY, 23)
-                set(Calendar.MINUTE, 59)
-                set(Calendar.SECOND, 59)
-                set(Calendar.MILLISECOND, 999)
-            }.timeInMillis
-
-            tasks.count { task ->
-                if (task.isProjectTask) return@count false
-                val isRecurring = !task.repeatMode.isNullOrBlank() && task.repeatMode != "None" && task.repeatMode != "Off"
-                if (!isRecurring || task.dueDate != null || task.dueTime != null) {
-                    // Single-time tasks and explicit due date tasks are never hidden
-                    false
-                } else {
-                    val due = task.repeatStarts ?: return@count false
-                    due > threeDaysAhead
-                }
-            }
+            val nowMs = System.currentTimeMillis()
+            tasks.count { !it.isProjectTask && !isTaskVisibleByDueRule(it, showThreeDaysEarly, nowMs) }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
@@ -1392,6 +1351,35 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
                 repository,
                 targetBookId
             )
+        }
+    }
+
+    companion object {
+        fun isRecurringTask(task: TaskEntity): Boolean =
+            !task.repeatMode.isNullOrBlank() && task.repeatMode != "None" && task.repeatMode != "Off"
+
+        /**
+         * Determines whether a pending normal task should be visible in the default list:
+         * - Non-repeat tasks always show until completed.
+         * - Repeat tasks only show when their due date arrives (today or overdue),
+         *   or up to 3 days ahead when [showThreeDaysEarly] is enabled.
+         */
+        fun isTaskVisibleByDueRule(
+            task: TaskEntity,
+            showThreeDaysEarly: Boolean,
+            nowMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (!isRecurringTask(task)) return true
+            val due = task.dueDate ?: task.dueTime ?: task.repeatStarts ?: return true
+            val cutoff = Calendar.getInstance().apply {
+                timeInMillis = nowMs
+                if (showThreeDaysEarly) add(Calendar.DAY_OF_YEAR, 3)
+                set(Calendar.HOUR_OF_DAY, 23)
+                set(Calendar.MINUTE, 59)
+                set(Calendar.SECOND, 59)
+                set(Calendar.MILLISECOND, 999)
+            }.timeInMillis
+            return due <= cutoff
         }
     }
 }

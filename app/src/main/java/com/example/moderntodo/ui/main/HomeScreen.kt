@@ -749,7 +749,7 @@ fun HomeScreen(
                                             onOpenFilterSheet = { showFilterSheet = true }
                                         )
 
-                                        if (hiddenUpcomingCount > 0) {
+                                        if (hiddenUpcomingCount > 0 || showAllUpcoming) {
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = if (showAllUpcoming) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -771,7 +771,7 @@ fun HomeScreen(
                                                     )
                                                     Spacer(Modifier.width(8.dp))
                                                     Text(
-                                                        text = if (showAllUpcoming) "Showing all upcoming tasks" else "$hiddenUpcomingCount upcoming task${if (hiddenUpcomingCount > 1) "s" else ""} scheduled ahead",
+                                                        text = if (showAllUpcoming) "Showing all upcoming repeat tasks" else "$hiddenUpcomingCount upcoming repeat task${if (hiddenUpcomingCount > 1) "s" else ""} scheduled ahead",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.Medium,
                                                         color = if (showAllUpcoming) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
