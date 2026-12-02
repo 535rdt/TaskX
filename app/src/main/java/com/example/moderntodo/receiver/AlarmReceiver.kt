@@ -50,7 +50,9 @@ class AlarmReceiver : BroadcastReceiver() {
                         val repo = app.repository
                         val task = repo.getTaskById(taskId)
                         if (task != null && !task.isCompleted && !task.repeatMode.isNullOrBlank() && task.repeatMode != "None" && task.repeatMode != "Off") {
-                            AlarmScheduler.rescheduleNextRepeat(context, repo, task)
+                            // Keep the task's original dueDate/dueTime intact until the user completes it;
+                            // only schedule the next reminder alarm.
+                            AlarmScheduler.schedule(context, task)
                         }
                     }
                 } catch (e: Exception) {

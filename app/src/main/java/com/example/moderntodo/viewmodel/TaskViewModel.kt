@@ -841,6 +841,7 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
             repository.updateTask(updatedTask)
             
             if (isNowCompleted) {
+                _lastRepeatedClonedTaskId.value = null
                 com.example.moderntodo.util.AlarmScheduler.cancel(context, task.id ?: 0)
                 
                 // Purge any lingering duplicate pending copies of this same task to avoid ghost rows
@@ -901,7 +902,19 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
                     }
                 }
             } else {
-                // Task was UNCOMPLETED (unchecked)
+                // Task was UNCOMPLETED (unchecked): restore original task and delete any pending next-occurrence clone spawned from it
+                if (task.id != null && isRecurringTask(task)) {
+                    val allBookTasks = repository.getTasksForBookList(task.bookId)
+                    for (clone in findSpawnedRepeatClones(task, allBookTasks)) {
+                        clone.id?.let { cloneId ->
+                            repository.deleteTask(clone)
+                            com.example.moderntodo.util.AlarmScheduler.cancel(context, cloneId)
+                            if (_lastRepeatedClonedTaskId.value == cloneId) {
+                                _lastRepeatedClonedTaskId.value = null
+                            }
+                        }
+                    }
+                }
                 if (updatedTask.hasAlarm || updatedTask.dueTime != null || updatedTask.dueDate != null) {
                     com.example.moderntodo.util.AlarmScheduler.schedule(context, updatedTask)
                 }
@@ -1357,6 +1370,20 @@ class TaskViewModel(val repository: TaskRepository) : ViewModel() {
     companion object {
         fun isRecurringTask(task: TaskEntity): Boolean =
             !task.repeatMode.isNullOrBlank() && task.repeatMode != "None" && task.repeatMode != "Off"
+
+        /**
+         * Returns pending next-occurrence tasks spawned when [parentTask] was marked complete,
+         * so unmarking [parentTask] removes only its spawned future clone and preserves original due date.
+         */
+        fun findSpawnedRepeatClones(parentTask: TaskEntity, tasks: List<TaskEntity>): List<TaskEntity> {
+            val parentId = parentTask.id ?: return emptyList()
+            if (!isRecurringTask(parentTask)) return emptyList()
+            return tasks.filter {
+                !it.isCompleted &&
+                    it.id != parentId &&
+                    it.syncId?.startsWith("repeat_from_${parentId}_") == true
+            }
+        }
 
         /**
          * Determines whether a pending normal task should be visible in the default list:

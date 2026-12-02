@@ -1,11 +1,11 @@
 # TaskX (ModernToDo) 📱
 
-[![Latest Release](https://img.shields.io/badge/Release-v1.5.2-blue.svg)](https://github.com/535rdt/TaskX/releases/tag/v1.5.2)
-[![Download APK](https://img.shields.io/badge/Download-TaskX--v1.5.2.apk-success.svg?logo=android)](https://github.com/535rdt/TaskX/releases/download/v1.5.2/TaskX-v1.5.2.apk)
+[![Latest Release](https://img.shields.io/badge/Release-v1.5.3-blue.svg)](https://github.com/535rdt/TaskX/releases/tag/v1.5.3)
+[![Download APK](https://img.shields.io/badge/Download-TaskX--v1.5.3.apk-success.svg?logo=android)](https://github.com/535rdt/TaskX/releases/download/v1.5.3/TaskX-v1.5.3.apk)
 
 A modern, offline-first Android task management and project organizer built with **Jetpack Compose**, **Material 3**, **Room Database**, and **Supabase Realtime Sync**.
 
-📥 **Direct APK Download**: [Download TaskX-v1.5.2.apk (Release)](https://github.com/535rdt/TaskX/releases/download/v1.5.2/TaskX-v1.5.2.apk) · [View in Repository](./TaskX-v1.5.2.apk) · [All Releases](https://github.com/535rdt/TaskX/releases)
+📥 **Direct APK Download**: [Download TaskX-v1.5.3.apk (Release)](https://github.com/535rdt/TaskX/releases/download/v1.5.3/TaskX-v1.5.3.apk) · [View in Repository](./TaskX-v1.5.3.apk) · [All Releases](https://github.com/535rdt/TaskX/releases)
 
 ---
 
@@ -58,9 +58,9 @@ A modern, offline-first Android task management and project organizer built with
 ## 📦 Download & Installation
 
 1. Download the latest APK:
-   - 👉 **[Download TaskX-v1.5.2.apk (GitHub Release)](https://github.com/535rdt/TaskX/releases/download/v1.5.2/TaskX-v1.5.2.apk)**
-   - 📄 **[TaskX-v1.5.2.apk (Repository File)](https://github.com/535rdt/TaskX/blob/main/TaskX-v1.5.2.apk)**
-   - 🏷️ **[Release v1.5.2 Notes](https://github.com/535rdt/TaskX/releases/tag/v1.5.2)**
+   - 👉 **[Download TaskX-v1.5.3.apk (GitHub Release)](https://github.com/535rdt/TaskX/releases/download/v1.5.3/TaskX-v1.5.3.apk)**
+   - 📄 **[TaskX-v1.5.3.apk (Repository File)](https://github.com/535rdt/TaskX/blob/main/TaskX-v1.5.3.apk)**
+   - 🏷️ **[Release v1.5.3 Notes](https://github.com/535rdt/TaskX/releases/tag/v1.5.3)**
 2. Open the downloaded `.apk` on your Android device and allow **Install from Unknown Sources** if prompted.
 
 ---
