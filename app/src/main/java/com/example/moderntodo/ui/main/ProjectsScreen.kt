@@ -48,10 +48,14 @@ fun ProjectsTabContent(
     viewModel: TaskViewModel,
     onSelectProject: (Int) -> Unit,
     onNavigateToAdmin: (Int) -> Unit,
-    onScanQrCode: () -> Unit
+    onScanQrCode: () -> Unit,
+    onAddTask: () -> Unit = {},
+    onAddNote: () -> Unit = {},
+    onOpenTemplates: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val currentUserEmail by com.example.moderntodo.util.SettingsRepository.userEmailFlow.collectAsState()
+    val allProjectNotes by viewModel.allProjectNotes.collectAsState()
 
     // UI state
     var searchQuery by remember { mutableStateOf("") }
@@ -74,7 +78,9 @@ fun ProjectsTabContent(
     // Overall metrics calculation
     val totalProjects = actualProjects.size
     val totalTasksAcrossProjects = projectTasksList.size
-    val completedTasksAcrossProjects = projectTasksList.count { it.isCompleted }
+    val pendingTasksAcrossProjects = projectTasksList.count { !it.isCompleted && (it.status == "Pending" || it.status.isBlank()) }
+    val workingTasksAcrossProjects = projectTasksList.count { !it.isCompleted && (it.status == "Working" || it.status == "In Progress") }
+    val completedTasksAcrossProjects = projectTasksList.count { it.isCompleted || it.status == "Completed" || it.status == "Full Complete" }
     val priorityTasksAcrossProjects = projectTasksList.count { it.isImportant && !it.isCompleted }
     val overallProgress = if (totalTasksAcrossProjects > 0) {
         completedTasksAcrossProjects.toFloat() / totalTasksAcrossProjects
@@ -179,78 +185,30 @@ fun ProjectsTabContent(
                         Text("Join with QR")
                     }
                 }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // High-Level Metrics Carousel
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                    )
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Overall Progress",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${(overallProgress * 100).toInt()}% • $completedTasksAcrossProjects of $totalTasksAcrossProjects Done",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-                        LinearProgressIndicator(
-                            progress = { overallProgress },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(4.dp)),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant
-                        )
-
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            ProjectStatBadge(
-                                label = "Projects",
-                                value = totalProjects.toString(),
-                                icon = Icons.Outlined.Folder
-                            )
-                            ProjectStatBadge(
-                                label = "Active Tasks",
-                                value = (totalTasksAcrossProjects - completedTasksAcrossProjects).toString(),
-                                icon = Icons.Outlined.Schedule
-                            )
-                            ProjectStatBadge(
-                                label = "Priority",
-                                value = priorityTasksAcrossProjects.toString(),
-                                icon = Icons.Outlined.Flag,
-                                tint = Color(0xFFE91E63)
-                            )
-                            ProjectStatBadge(
-                                label = "Completed",
-                                value = completedTasksAcrossProjects.toString(),
-                                icon = Icons.Outlined.CheckCircle,
-                                tint = Color(0xFF10B981)
-                            )
-                        }
-                    }
-                }
             }
+        }
+
+        // -------------------------------------------------------------
+        // Project Portfolio Hero Dashboard Card
+        // -------------------------------------------------------------
+        item {
+            ProjectHeroDashboard(
+                selectedProjectId = null,
+                projectName = "Project Portfolio",
+                projectColor = MaterialTheme.colorScheme.primary,
+                projectIcon = Icons.Filled.Folder,
+                description = if (totalProjects > 0) "$totalProjects projects • $priorityTasksAcrossProjects priority" else "",
+                deadline = null,
+                totalTasks = totalTasksAcrossProjects,
+                pendingTasks = pendingTasksAcrossProjects,
+                workingTasks = workingTasksAcrossProjects,
+                completedTasks = completedTasksAcrossProjects,
+                notesCount = allProjectNotes.size,
+                progressPercentage = overallProgress,
+                onAddTask = onAddTask,
+                onAddNote = onAddNote,
+                onOpenTemplates = onOpenTemplates
+            )
         }
 
         // -------------------------------------------------------------

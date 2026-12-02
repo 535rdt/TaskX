@@ -1031,7 +1031,18 @@ fun HomeScreen(
                                         onNavigateToAdmin = { bookId ->
                                             onNavigateToAdmin(bookId)
                                         },
-                                        onScanQrCode = { showJoinSharedListDialog = true }
+                                        onScanQrCode = { showJoinSharedListDialog = true },
+                                        onAddTask = {
+                                            targetProjectIdForAdd = viewModel.selectedProjectId.value
+                                            showProjectActionMenu = true
+                                        },
+                                        onAddNote = {
+                                            noteToEdit = null
+                                            showProjectNoteSheet = true
+                                        },
+                                        onOpenTemplates = {
+                                            showTemplateDialog = true
+                                        }
                                     )
                                 }
                                 "Calendar" -> {

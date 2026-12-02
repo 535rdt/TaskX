@@ -425,31 +425,10 @@ fun ProjectTasksScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 // -------------------------------------------------------------
-                // 2. Project Hero Dashboard Card
-                // -------------------------------------------------------------
-                ProjectHeroDashboard(
-                    selectedProjectId = selectedProjectId,
-                    projectName = selectedProject?.name ?: "Project Portfolio",
-                    projectColor = currentProjectColor,
-                    projectIcon = currentProjectIcon,
-                    description = currentProjectDesc,
-                    deadline = currentProjectDeadline,
-                    totalTasks = totalTasksCount,
-                    pendingTasks = pendingTasksCount,
-                    workingTasks = workingTasksCount,
-                    completedTasks = completedTasksCount,
-                    notesCount = notesCount,
-                    progressPercentage = progressPercentage,
-                    onAddTask = { onAddNewTask(selectedProjectId) },
-                    onAddNote = onAddNote,
-                    onOpenTemplates = onOpenTemplates
-                )
-
-                // -------------------------------------------------------------
-                // 3. Segmented Workflow View Switcher (Feed / Workflow / Notes)
+                // 2. Segmented Workflow View Switcher (Feed / Workflow / Notes)
                 // -------------------------------------------------------------
                 Row(
                     modifier = Modifier
